@@ -2104,10 +2104,13 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                 // The converted models are one unit tall and grounded at Y=0.
                 // Preserve their authored proportions, using prop height as the
                 // single source of truth for climbing and world scale.
-                glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
-                if(!shadowGeometryPass_&&render_contract::usesProceduralGroundShadows(frameShadowQuality_))
-                    drawGroundShadow(p,prop.size.x*0.18f,prop.size.z*0.16f,prop.size.y*0.32f,0.22f,island ? world::GroundSurfaceY : 0.0f,frameSunDirection_,island,frameGroundFootprint_);
-                glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);
+                // The depth and receiver passes own their write masks.
+                if(!shadowGeometryPass_){
+                    glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
+                    if(render_contract::usesProceduralGroundShadows(frameShadowQuality_))
+                        drawGroundShadow(p,prop.size.x*0.18f,prop.size.z*0.16f,prop.size.y*0.32f,0.22f,island ? world::GroundSurfaceY : 0.0f,frameSunDirection_,island,frameGroundFootprint_);
+                    glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);
+                }
                 drawStaticModel(authoredTree,p+Vec3{0,0.008f,0},{prop.size.y*widthCorrection*authoredVariant.widthScale,prop.size.y,prop.size.y*widthCorrection*authoredVariant.depthScale},quaternionFromEulerXYZ(authoredVariant.pitch,prop.yaw+authoredVariant.yawJitter,authoredVariant.roll));
                 const VisualColor bark{0.28f,0.205f,0.13f};
                 const float rootRadius=std::max(prop.size.x,prop.size.z)*0.075f;
