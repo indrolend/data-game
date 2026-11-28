@@ -1600,9 +1600,11 @@ int runCombatRenderStress(GLFWwindow* window,HostState& host){
     return 0;
 }
 
-int runCombatCrowdStress(GLFWwindow* window,HostState& host){
+int runCombatCrowdStress(GLFWwindow* window,HostState& host,bool enemyPoseTrace){
     constexpr int waves=5,crowd=6;
     host.game.reset();GameState& initial=host.game.hostMutableState();
+    std::array<SoulRecord,crowd> fixtureSouls{};
+    for(int i=0;i<crowd;++i)fixtureSouls[i]=initial.targets[i].soul;
     for(auto& target:initial.targets)target=TargetState{};
     for(auto& request:initial.respawnQueue)request=HumanRespawnRequest{};
     initial.cinematic=CinematicState{};initial.localSettings.particles=true;initial.localSettings.shadows=true;initial.localSettings.musicMuted=true;initial.localSettings.sfxMuted=true;initial.runRules.crowdedRoomStacks=1;
@@ -1616,13 +1618,20 @@ int runCombatCrowdStress(GLFWwindow* window,HostState& host){
         const auto audioBegin=std::chrono::steady_clock::now();host.audio.update(host.game.state());const auto audioEnd=std::chrono::steady_clock::now();audioSamples.push_back(std::chrono::duration<double,std::milli>(audioEnd-audioBegin).count());
         const auto begin=std::chrono::steady_clock::now();host.renderer.draw(host.game.state());glFinish();const auto end=std::chrono::steady_clock::now();
         samples.push_back(std::chrono::duration<double,std::milli>(end-begin).count());glfwSwapBuffers(window);glfwPollEvents();
+        if(enemyPoseTrace){
+            const auto& pose=host.renderer.lastEnemyPoseObservation();
+            std::printf("ENEMY_POSE frame=%d evaluations=%d vertices=%zu skin_ms=%.6f complete_ms=%.6f shadow=%s digest=%s\n",
+                host.game.state().frame,pose.evaluations,pose.vertices,pose.skinMilliseconds,samples.back(),
+                shadowQualityName(host.renderer.lastShadowObservation().effective),
+                dbnet::authoritativeStateDigestHex(host.game.state()).c_str());
+        }
         int particles=0,fragments=0,souls=0;for(const auto& particle:host.game.state().particles)if(particle.life>0){++particles;if(particle.material==ParticleMaterial::Environment)++fragments;}for(const auto& target:host.game.state().targets)if(target.alive&&target.slurpable&&target.soulCubeAmount>0.001f)++souls;
         if(particles>peakParticles)peakLoadState=std::make_unique<GameState>(host.game.state());peakParticles=std::max(peakParticles,particles);peakFragments=std::max(peakFragments,fragments);peakSouls=std::max(peakSouls,souls);
     };
     for(int wave=0;wave<waves;++wave){
         GameState& state=host.game.hostMutableState();state.player.battery=100;state.player.pos={0,0.08f,0};state.player.vel={};state.player.jumpVel=0;state.player.grounded=true;state.player.grabbedByTarget=-1;state.camera.yaw=0;state.camera.pitch=0;
         int prepared=0;for(auto& target:state.targets)if(gameplay::isActiveHuman(target)&&prepared<crowd){target.health=1;target.armor=0.10f;target.attackCooldown=999;target.pos={-0.65f+0.26f*prepared,0.08f,-0.78f-0.06f*(prepared%2)};target.walkTarget=target.pos;target.vel={};++prepared;}
-        for(int i=prepared;i<crowd;++i){TargetState& target=state.targets[i];target=TargetState{};target.alive=true;target.health=1;target.armor=0.10f;target.attackCooldown=999;target.pos={-0.65f+0.26f*i,0.08f,-0.78f-0.06f*(i%2)};target.walkTarget=target.pos;}prepared=crowd;
+        for(int i=prepared;i<crowd;++i){TargetState& target=state.targets[i];target=TargetState{};if(wave==0)target.soul=fixtureSouls[i];target.alive=true;target.health=1;target.armor=0.10f;target.attackCooldown=999;target.pos={-0.65f+0.26f*i,0.08f,-0.78f-0.06f*(i%2)};target.walkTarget=target.pos;}prepared=crowd;
         const int soulsBefore=state.player.souls;std::vector<double> samples;
         int attackFrames=0;while(activeHumanCount(host.game.state())>0&&attackFrames<240){const bool attack=attackFrames%32==0;step(false,attack,0,samples);++attackFrames;GameState& mutableState=host.game.hostMutableState();int index=0;for(auto& target:mutableState.targets)if(gameplay::isActiveHuman(target)){target.pos={-0.65f+0.26f*(index%crowd),0.08f,-0.78f-0.06f*(index%2)};target.walkTarget=target.pos;target.attackCooldown=999;++index;}}
         if(activeHumanCount(host.game.state())>0){std::fprintf(stderr,"COMBAT_CROWD_STRESS_FAIL wave=%d phase=exposure humans=%d\n",wave+1,activeHumanCount(host.game.state()));return 1;}
@@ -1679,6 +1688,8 @@ void printUsage() {
     std::printf("  --smoke-test         Run the desktop smoke test and exit.\n");
     std::printf("  --combat-render-stress  Measure ten repeated kill/capture/respawn cycles.\n");
     std::printf("  --combat-crowd-stress   Measure repeated six-enemy overlapping combat waves.\n");
+    std::printf("  --enemy-pose-hz N     Hold native enemy skeletal poses at N Hz (0: full rate).\n");
+    std::printf("  --enemy-pose-trace    Record pose work and digests during capture or crowd stress.\n");
     std::printf("  --capture-soul-lifecycle DIR  Capture two annotated soul lifecycle cycles.\n");
     std::printf("  --capture-enemy-motion DIR  Capture a close native enemy motion reel.\n");
     std::printf("  --save-roundtrip-test  Verify persistent save write and reload.\n");
@@ -1876,7 +1887,7 @@ int runEnemyMotionReel(GLFWwindow* window,HostState& host,const std::filesystem:
     std::error_code error;std::filesystem::create_directories(outputDirectory,error);if(error)return 1;
     std::ofstream timeline(outputDirectory/"timeline.csv",std::ios::trunc);if(!timeline)return 1;
     timeline<<"frame,time,phase,variant,locomotion,search,commitment,disruption,vacuum,file\n";
-    host.game.restart();GameState base=host.game.state();for(auto& target:base.targets)target=TargetState{};
+    host.game.restart();GameState base=host.game.state();const auto soul=base.targets[0].soul;for(auto& target:base.targets)target=TargetState{};base.targets[0].soul=soul;
     base.cinematic=CinematicState{};base.started=true;base.uiPaused=false;base.attractMode=false;base.localSettings.fpsCounter=false;base.localSettings.particles=false;base.localSettings.shadows=true;
     base.player.pos={0,0.08f,2.0f};base.phoneTransform.position={8,-8,8};TargetState& subject=base.targets[0];subject.alive=true;subject.visibility=1.0f;subject.scale=1.36f;subject.pos={0,0,-1.65f};subject.visualYaw=0.0f;subject.attackDirection={0,0,1};subject.armor=2.0f;
     base.camera.pos={2.65f,1.32f,1.05f};base.camera.lookTarget={0,0.82f,-1.65f};base.camera.forward=normalized(base.camera.lookTarget-base.camera.pos);base.camera.verticalFovDegrees=35.0f;base.camera.firstPerson=false;
@@ -2577,6 +2588,9 @@ int main(int argc, char** argv) {
     const bool captureCinematic=captureCinematicDir!=nullptr;
     if(captureCinematic)captureDemoDir=captureCinematicDir;
     const bool captureDemo=captureDemoDir!=nullptr;
+    const int enemyPoseHz=argInt(argc,argv,"--enemy-pose-hz",0);
+    const bool enemyPoseTrace=hasArg(argc,argv,"--enemy-pose-trace");
+    if(enemyPoseHz<0||enemyPoseHz>60){std::fprintf(stderr,"Enemy pose cadence must be between 0 and 60 Hz.\n");return 2;}
     const bool captureHideHud=hasArg(argc,argv,"--capture-hide-hud");
     const char* perfTracePath=argValue(argc,argv,"--perf-trace");
     const char* evidenceScenario=argValue(argc,argv,"--evidence-scenario");
@@ -2887,7 +2901,9 @@ int main(int argc, char** argv) {
         if(captureCinematic)fixture.cinematic.introActive=false;
         for(auto& target:fixture.targets)target.alive=false;
         auto& target=fixture.targets[0];
+        const auto soul=target.soul;
         target=TargetState{};
+        target.soul=soul;
         target.alive=true;
         target.pos=fixture.player.pos+Vec3{0.15f,0.0f,captureCinematic?-2.65f:-1.60f};
         target.walkTarget=target.pos;
@@ -2912,12 +2928,13 @@ int main(int argc, char** argv) {
     glfwSetFramebufferSizeCallback(window, framebufferCallback);
 
     host.renderer.setAssetRoot(assetRoot/"models");
+    host.renderer.setEnemyPoseSampling(enemyPoseHz,enemyPoseTrace);
     glfwSetWindowTitle(window,"Data");
     // Let the platform compositor pace presentation while gameplay remains fixed
     // at 60 Hz. The renderer interpolates camera state between simulation ticks.
     // The hidden shadow benchmark measures draw completion without display pacing.
     const bool shadowRotationEvidence=evidenceScenario&&std::strcmp(evidenceScenario,"shadow-rotation")==0;
-    glfwSwapInterval((multiplayerTest||combatRenderStress||combatCrowdStress||soulLifecycleDirectory||enemyMotionDirectory||agentPlaytest||shadowRotationEvidence)?0:1);
+    glfwSwapInterval((multiplayerTest||combatRenderStress||combatCrowdStress||soulLifecycleDirectory||enemyMotionDirectory||agentPlaytest||shadowRotationEvidence|| (captureDemo&&enemyPoseTrace))?0:1);
     setMouseCaptured(window, host, host.game.state().started&&!host.game.state().attractMode);
     if(capturePaused||captureMenuPause)host.game.setUiPaused(true);
 
@@ -2928,7 +2945,7 @@ int main(int argc, char** argv) {
     if(captureDemo||captureHideHud)host.renderer.setHudVisible(false);
     if(roomInspectorSmoke){const int result=runRoomInspectorSmoke(host.game);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
     if(combatRenderStress){const int result=runCombatRenderStress(window,host);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
-    if(combatCrowdStress){const int result=runCombatCrowdStress(window,host);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
+    if(combatCrowdStress){const int result=runCombatCrowdStress(window,host,enemyPoseTrace);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
     if(soulLifecycleDirectory){const int result=runSoulLifecycleCapture(window,host,soulLifecycleDirectory,framebufferWidth,framebufferHeight);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
     if(enemyMotionDirectory){const int result=runEnemyMotionReel(window,host,enemyMotionDirectory,framebufferWidth,framebufferHeight);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
     if(evidenceScenario){
@@ -3372,6 +3389,17 @@ int main(int argc, char** argv) {
         }
         const auto renderEnd=std::chrono::steady_clock::now();
         if(captureDemo){
+            if(enemyPoseTrace){
+                glFinish();
+                const auto drained=std::chrono::steady_clock::now();
+                const auto& pose=host.renderer.lastEnemyPoseObservation();
+                std::printf("ENEMY_POSE frame=%d evaluations=%d vertices=%zu skin_ms=%.6f draw_ms=%.6f complete_ms=%.6f shadow=%s digest=%s\n",
+                    captureFrames,pose.evaluations,pose.vertices,pose.skinMilliseconds,
+                    std::chrono::duration<double,std::milli>(renderEnd-renderBegin).count(),
+                    std::chrono::duration<double,std::milli>(drained-renderBegin).count(),
+                    shadowQualityName(host.renderer.lastShadowObservation().effective),
+                    dbnet::authoritativeStateDigestHex(host.game.state()).c_str());
+            }
             const auto swapBegin=std::chrono::steady_clock::now();
             glfwSwapBuffers(window);
             const auto frameEnd=std::chrono::steady_clock::now();

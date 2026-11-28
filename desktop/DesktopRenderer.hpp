@@ -24,6 +24,9 @@ public:
     void setAssetRoot(const std::filesystem::path& root);
     void resize(int width, int height);
     void setHudVisible(bool visible);
+    void setEnemyPoseSampling(int hz, bool trace);
+    struct EnemyPoseObservation { int evaluations=0; std::size_t vertices=0; double skinMilliseconds=0.0; };
+    const EnemyPoseObservation& lastEnemyPoseObservation() const { return enemyPoseObservation_; }
     void setAtmosphereProfile(render_contract::AtmosphereProfile profile);
     void setLightingControl(const render_contract::RuntimeLightingControl& control);
     render_contract::RuntimeLightingControl& lightingControl();
@@ -63,6 +66,21 @@ private:
     HumanModelData humanModel_;
     mutable std::array<std::vector<float>, TARGET_COUNT> humanVerticesBySlot_;
     mutable std::array<bool, TARGET_COUNT> humanVerticesReady_{};
+    struct EnemyPoseSample {
+        std::uint64_t soulId = 0;
+        std::int64_t bucket = -1;
+        float animationTime = 0.0f;
+        float attackTimer = 0.0f;
+        float hitFlash = 0.0f;
+        int attackVariant = 0;
+    };
+    mutable std::array<EnemyPoseSample, TARGET_COUNT> enemyPoseSamples_{};
+    mutable std::int64_t enemyPoseBucket_ = 0;
+    mutable int enemyPoseLastFrame_ = -1;
+    mutable std::array<int, 2> enemyPoseRoom_{};
+    int enemyPoseHz_ = 0;
+    bool enemyPoseTrace_ = false;
+    mutable EnemyPoseObservation enemyPoseObservation_{};
     mutable unsigned int datamoshTexture_ = 0;
     mutable unsigned int tvScreenTexture_ = 0;
     mutable unsigned int phoneDisplayTexture_ = 0;

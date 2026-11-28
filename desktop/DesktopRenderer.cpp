@@ -543,6 +543,7 @@ void DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     StaticModelData commonTree,twistedTree,deadTree,pineTree,cityWindowBay,cityWindowBaySmall,cityDoorBay,cityDoorWindowBay,cityCornice;
     StaticModelData cityWallWindowBay,cityWallDoorBay,cityWallCorner,cityCrown;
     const bool phoneLoaded=phone.load((root/"phone.dbmesh").string());
+    enemyPoseSamples_.fill({});
     const bool humanLoaded=humanModel_.load((root/"human.dbhuman").string());
     phoneModelList_=phoneLoaded?compileStaticModel(phone):0; phoneShadowList_=phoneLoaded?compileStaticModel(phone,true):0;
     commonTreeModelList_=commonTree.load((root/"environment"/"common-tree.dbmesh").string())?compileStaticModel(commonTree):0;
@@ -1242,22 +1243,48 @@ void DesktopRenderer::drawStaticModel(unsigned int list, const Vec3& p, const Ve
     glPushMatrix(); glTranslatef(p.x,p.y,p.z); glMultMatrixf(matrix); glScalef(s.x,s.y,s.z); glCallList(list); glPopMatrix();
 }
 
+void DesktopRenderer::setEnemyPoseSampling(int hz, bool trace) {
+    enemyPoseHz_ = hz;
+    enemyPoseTrace_ = trace;
+    enemyPoseSamples_.fill({});
+}
+
 void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_environment::RoomSetting setting,std::size_t slot,bool shadow) const {
     const ScopedMaterial material(semanticMaterial(SemanticSurface::Organic),!shadow);
     const HumanBodyPresentation body=target.humanBodyPresentation();
     const auto& reaction = target.visualReaction;
     auto& vertices = humanVerticesBySlot_[slot];
     if (!humanVerticesReady_[slot]) {
-        const Vec3 leftFoot=body.leftFootTarget(),rightFoot=body.rightFootTarget();
-        HumanModelFootTargets footTargets{};
-        footTargets.left[0]=leftFoot.x;footTargets.left[1]=leftFoot.y;footTargets.left[2]=leftFoot.z;
-        footTargets.right[0]=rightFoot.x;footTargets.right[1]=rightFoot.y;footTargets.right[2]=rightFoot.z;
-        footTargets.leftContact=body.leftFootContact();footTargets.rightContact=body.rightFootContact();
-        footTargets.active=body.authoritative();
-        humanModel_.skin(target.humanAnimationTime,target.attackTimer,target.attackVariant,
-            vertices,{target.hitFlash,target.hitDirectionLocal,time,reaction.locomotionPhase,
-                reaction.locomotionAmount,reaction.commitment,reaction.searchAmount,reaction.disruption,
-                reaction.vacuumPullAmount,reaction.individuality},footTargets);
+        auto& sampled = enemyPoseSamples_[slot];
+        // Attack and hit onsets remain immediate even inside a held interval.
+        const bool resample = enemyPoseHz_ == 0 || target.soul.id == 0 ||
+            sampled.soulId != target.soul.id || sampled.bucket != enemyPoseBucket_ ||
+            target.humanAnimationTime < sampled.animationTime ||
+            (target.attackTimer > 0) != (sampled.attackTimer > 0) ||
+            target.attackTimer > sampled.attackTimer + 0.001f ||
+            target.attackVariant != sampled.attackVariant ||
+            target.hitFlash > sampled.hitFlash + 0.001f;
+        if (resample) {
+            const auto started = enemyPoseTrace_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            const Vec3 leftFoot=body.leftFootTarget(),rightFoot=body.rightFootTarget();
+            HumanModelFootTargets footTargets{};
+            footTargets.left[0]=leftFoot.x;footTargets.left[1]=leftFoot.y;footTargets.left[2]=leftFoot.z;
+            footTargets.right[0]=rightFoot.x;footTargets.right[1]=rightFoot.y;footTargets.right[2]=rightFoot.z;
+            footTargets.leftContact=body.leftFootContact();footTargets.rightContact=body.rightFootContact();
+            footTargets.active=body.authoritative();
+            humanModel_.skin(target.humanAnimationTime,target.attackTimer,target.attackVariant,
+                vertices,{target.hitFlash,target.hitDirectionLocal,time,reaction.locomotionPhase,
+                    reaction.locomotionAmount,reaction.commitment,reaction.searchAmount,reaction.disruption,
+                    reaction.vacuumPullAmount,reaction.individuality},footTargets);
+            if (enemyPoseTrace_) {
+                ++enemyPoseObservation_.evaluations;
+                enemyPoseObservation_.vertices += vertices.size() / 3;
+                enemyPoseObservation_.skinMilliseconds += std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now() - started).count();
+            }
+        }
+        if (enemyPoseHz_ > 0) sampled = {target.soul.id, enemyPoseBucket_, target.humanAnimationTime,
+            target.attackTimer, target.hitFlash, target.attackVariant};
         humanVerticesReady_[slot] = true;
     }
     if (vertices.empty()) return;
@@ -2447,6 +2474,18 @@ lighting_evidence::GlFixedFunctionState observeGlFixedFunctionState(const char* 
 void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* codec) const {
     // All passes use this draw's pose inputs. Mirrored instances only translate the result.
     humanVerticesReady_.fill(false);
+    if (enemyPoseTrace_) enemyPoseObservation_ = {};
+    if (enemyPoseHz_ > 0) {
+        const std::array<int, 2> room{state.roomSeed, state.roomIndex};
+        const auto bucket = static_cast<std::int64_t>(std::floor(static_cast<double>(state.time) * enemyPoseHz_ + 0.0001));
+        if (room != enemyPoseRoom_ || state.frame < enemyPoseLastFrame_ || bucket < enemyPoseBucket_)
+            enemyPoseSamples_.fill({});
+        for (std::size_t slot = 0; slot < state.targets.size(); ++slot)
+            if (!state.targets[slot].alive || state.targets[slot].slurpable) enemyPoseSamples_[slot] = {};
+        enemyPoseRoom_ = room;
+        enemyPoseLastFrame_ = state.frame;
+        enemyPoseBucket_ = bucket;
+    }
     const std::array<int, 3> roomKey{state.roomSeed, state.roomIndex, state.slopeLab};
     if (roomPlanKey_ != roomKey) {
         roomPlan_ = room_environment::roomPlan(state.roomSeed, state.roomIndex);
