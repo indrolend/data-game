@@ -4634,9 +4634,10 @@ void Game::updateBullets(float dt) {
             };
             if(end.x<minX)planeHit(start.x,end.x,minX,{1,0,0});else if(end.x>maxX)planeHit(start.x,end.x,maxX,{-1,0,0});
             if(end.z<minZ)planeHit(start.z,end.z,minZ,{0,0,1});else if(end.z>maxZ)planeHit(start.z,end.z,maxZ,{0,0,-1});
-            // A finite platform can be entered from underneath. Only land
-            // on its top when crossing the surface from above.
-            if (end.y < floorY && end.y < start.y && (start.y >= floorY || !isFieldIslandActive())) {
+            // Allow contact correction while the center remains above the
+            // terrain, but do not pull a cube up through a finite platform.
+            if (end.y < floorY && end.y < start.y &&
+                (start.y >= world::GroundSurfaceY || !isFieldIslandActive())) {
                 const float time = start.y < floorY ? 0.0f : (floorY-start.y)/(end.y-start.y);
                 const Vec3 impact = start+(end-start)*time;
                 if (hasBaseGroundSupport(impact.x, wrapZ(impact.z), BULLET_RADIUS))
