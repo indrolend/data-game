@@ -2447,7 +2447,16 @@ lighting_evidence::GlFixedFunctionState observeGlFixedFunctionState(const char* 
 void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* codec) const {
     // All passes use this draw's pose inputs. Mirrored instances only translate the result.
     humanVerticesReady_.fill(false);
-    const auto plan=room_environment::roomPlan(state.roomSeed,state.roomIndex);
+    const std::array<int, 3> roomKey{state.roomSeed, state.roomIndex, state.slopeLab};
+    if (roomPlanKey_ != roomKey) {
+        roomPlan_ = room_environment::roomPlan(state.roomSeed, state.roomIndex);
+        frameGroundFootprint_ = room_environment::roomGroundFootprint(roomPlan_, state.roomSeed, state.roomIndex);
+        frameRoomGeometry_ = state.slopeLab
+            ? room_environment::RoomGeometryCapacityPlan{}
+            : room_environment::acceptedRoomGeometry(roomPlan_, state.roomSeed, state.roomIndex, ROOM_COLLIDER_COUNT);
+        roomPlanKey_ = roomKey;
+    }
+    const auto& plan = roomPlan_;
     updateCoastalWater(state,plan);
     ++fpsFrames;const auto now=std::chrono::steady_clock::now();const float elapsed=std::chrono::duration<float>(now-fpsWindowStart).count();if(elapsed>=0.5f){displayedFps=fpsFrames/elapsed;fpsFrames=0;fpsWindowStart=now;}
     const auto atmosphere=resolvedAtmosphere(state);
@@ -2456,11 +2465,6 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     // light but keeps the phone present in night and sealed-room lighting.
     const float phoneIllumination=0.16f+state.phoneDisplay.localLightIntensity*0.58f+state.vacuum.power*0.42f+state.energy.dischargePositionAmount;
     const auto atmosphereInputs=render_contract::effectiveAtmosphereInputs(lightingControl_,{state.time,state.roomIndex,phoneIllumination});
-    frameGroundFootprint_ = room_environment::roomGroundFootprint(plan,state.roomSeed,state.roomIndex);
-    frameRoomGeometry_ = state.slopeLab
-        ? room_environment::RoomGeometryCapacityPlan{}
-        : room_environment::acceptedRoomGeometry(plan, state.roomSeed, state.roomIndex,
-            ROOM_COLLIDER_COUNT);
     auto lightRig=room_lighting::roomLightRig(plan.setting,plan.form);
     const bool openSky=plan.setting!=room_environment::RoomSetting::Sterile;
     const auto resolvedSun=render_contract::resolveSunState(atmosphereInputs.time,openSky,lightRig.sunDirection);

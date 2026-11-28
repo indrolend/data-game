@@ -12,6 +12,7 @@
 #include "CoastalWaterSimulation.hpp"
 
 #include <array>
+#include <optional>
 #include <filesystem>
 #include <vector>
 #include "../game/TvGifWall.hpp"
@@ -94,6 +95,8 @@ private:
     mutable bool shadowMapSupported_ = false;
     mutable room_environment::RoomGeometryCapacityPlan frameRoomGeometry_{};
     mutable world::finite_ground::Footprint frameGroundFootprint_{};
+    mutable room_environment::RoomEnvironmentPlan roomPlan_{};
+    mutable std::optional<std::array<int, 3>> roomPlanKey_;
     mutable bool shadowGeometryPass_ = false;
     mutable bool shadowReceiverPass_ = false;
     mutable render_contract::ShadowQuality frameShadowQuality_ = render_contract::ShadowQuality::Off;
