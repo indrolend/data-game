@@ -2915,7 +2915,9 @@ int main(int argc, char** argv) {
     glfwSetWindowTitle(window,"Data");
     // Let the platform compositor pace presentation while gameplay remains fixed
     // at 60 Hz. The renderer interpolates camera state between simulation ticks.
-    glfwSwapInterval((multiplayerTest||combatRenderStress||combatCrowdStress||soulLifecycleDirectory||enemyMotionDirectory||agentPlaytest)?0:1);
+    // The hidden shadow benchmark measures draw completion without display pacing.
+    const bool shadowRotationEvidence=evidenceScenario&&std::strcmp(evidenceScenario,"shadow-rotation")==0;
+    glfwSwapInterval((multiplayerTest||combatRenderStress||combatCrowdStress||soulLifecycleDirectory||enemyMotionDirectory||agentPlaytest||shadowRotationEvidence)?0:1);
     setMouseCaptured(window, host, host.game.state().started&&!host.game.state().attractMode);
     if(capturePaused||captureMenuPause)host.game.setUiPaused(true);
 
