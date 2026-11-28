@@ -25,6 +25,7 @@ public:
     void resize(int width, int height);
     void setHudVisible(bool visible);
     void setEnemyPoseSampling(int hz, bool trace);
+    void setPhonePoseSampling(int hz) { phonePoseHz_ = hz; phonePoseSample_.reset(); }
     struct EnemyPoseObservation { int evaluations=0; std::size_t vertices=0; double skinMilliseconds=0.0; };
     const EnemyPoseObservation& lastEnemyPoseObservation() const { return enemyPoseObservation_; }
     void setAtmosphereProfile(render_contract::AtmosphereProfile profile);
@@ -41,6 +42,24 @@ public:
     const lighting_evidence::RendererLightingObservation& lastLightingObservation() const { return lightingObservation_; }
 
 private:
+    struct PhonePoseSample {
+        std::array<int, 2> room;
+        int frame;
+        std::int64_t bucket;
+        unsigned short meleeSequence;
+        Vec3 offset;
+        Quat tilt;
+        Vec3 bodyScale;
+        Vec3 screenScale;
+        float screenOffset;
+    };
+    void preparePhonePose(const GameState& state, bool bypass) const;
+    int phonePoseHz_ = 0;
+    mutable std::optional<PhonePoseSample> phonePoseSample_;
+    mutable Vec3 lastPhonePosition_;
+    mutable PhoneTransformState framePhone_;
+    mutable Vec3 framePhoneBodyScale_;
+    mutable Vec3 framePhoneScreenScale_;
     static void drawFacetedRock(const room_environment::EnvironmentPropSpec& prop, int roomSeed, int roomIndex, int propIndex, float zOffset, const VisualColor& color, unsigned int texture=0, float textureWorldScale=1.0f);
     static void drawSlopeWedge(const SlopeSupport& slope, float zOffset, const VisualColor& color);
     static void drawTaperedSegment(const Vec3& start,const Vec3& end,float startRadius,float endRadius,const VisualColor& color,int sides=8);

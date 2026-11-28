@@ -1202,9 +1202,9 @@ void DesktopRenderer::drawPhoneDisplayTexture(const GameState& state, const Deve
         phoneDisplayCacheValid_ = true;
     }
 
-    const PhoneTransformState& phone = state.phoneTransform;
-    const float halfW = PHONE_SCREEN_WIDTH * PHONE_DISPLAY_INSET_X * state.phoneVisual.screenScale.x * 0.5f;
-    const float halfH = PHONE_SCREEN_HEIGHT * PHONE_DISPLAY_INSET_Y * state.phoneVisual.screenScale.y * 0.5f;
+    const PhoneTransformState& phone = framePhone_;
+    const float halfW = PHONE_SCREEN_WIDTH * PHONE_DISPLAY_INSET_X * framePhoneScreenScale_.x * 0.5f;
+    const float halfH = PHONE_SCREEN_HEIGHT * PHONE_DISPLAY_INSET_Y * framePhoneScreenScale_.y * 0.5f;
     const Vec3 center = phone.screenCenter + phone.screenNormal * PHONE_DISPLAY_PLANE_OFFSET;
     const Vec3 rx = phone.screenRight * halfW;
     const Vec3 uy = phone.screenUp * halfH;
@@ -1713,7 +1713,7 @@ void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_envi
         drawRoomTile(state,plan,state.topology.currentTileIndex+offset,response);
     }
     doorwayView.clear();
-    if(!state.camera.firstPerson&&state.player.alive){if(phoneModelList_)drawStaticModel(phoneModelList_,state.phoneTransform.position,state.phoneVisual.bodyScale,state.phoneTransform.orientation);else drawBox(state.phoneTransform.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},state.phoneTransform.orientation,0,0,0);}
+    if(!state.camera.firstPerson&&state.player.alive){if(phoneModelList_)drawStaticModel(phoneModelList_,framePhone_.position,framePhoneBodyScale_,framePhone_.orientation);else drawBox(framePhone_.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},framePhone_.orientation,0,0,0);}
     if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){if(phoneModelList_)drawStaticModel(phoneModelList_,peer.phoneTransform.position,peer.phoneVisual.bodyScale,peer.phoneTransform.orientation);else drawBox(peer.phoneTransform.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},peer.phoneTransform.orientation,0,0,0);}
     const float tileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;const auto setting=plan.setting;
     for (int offset = -1; offset <= 1; ++offset) {
@@ -2471,7 +2471,46 @@ lighting_evidence::GlFixedFunctionState observeGlFixedFunctionState(const char* 
 }
 }
 
+void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) const {
+    framePhone_ = state.phoneTransform;
+    framePhoneBodyScale_ = state.phoneVisual.bodyScale;
+    framePhoneScreenScale_ = state.phoneVisual.screenScale;
+    if (phonePoseHz_ == 0 || bypass) {
+        phonePoseSample_.reset();
+        return;
+    }
+
+    // Preserve the current interpolated heading. Hold only the local articulation.
+    const Quat heading = quatNormalized({0.0f, framePhone_.orientation.y, 0.0f, framePhone_.orientation.w});
+    const std::array<int, 2> room{state.roomSeed, state.roomIndex};
+    const auto bucket = static_cast<std::int64_t>(std::floor(static_cast<double>(state.time) * phonePoseHz_ + 0.0001));
+    if (!phonePoseSample_ || phonePoseSample_->room != room || phonePoseSample_->bucket != bucket ||
+        state.frame < phonePoseSample_->frame || state.meleeVisual.actionSequence != phonePoseSample_->meleeSequence ||
+        lengthSq(lastPhonePosition_ - state.player.pos) > 4.0f) {
+        const Quat inverseHeading = quatConjugate(heading);
+        phonePoseSample_ = PhonePoseSample{room, state.frame, bucket, state.meleeVisual.actionSequence,
+            rotate(inverseHeading, framePhone_.position - state.player.pos),
+            inverseHeading * framePhone_.orientation, framePhoneBodyScale_, framePhoneScreenScale_,
+            dot3(framePhone_.screenCenter - framePhone_.position, framePhone_.screenNormal)};
+    }
+    lastPhonePosition_ = state.player.pos;
+    phonePoseSample_->frame = state.frame;
+    const auto& sample = *phonePoseSample_;
+    framePhone_.position = state.player.pos + rotate(heading, sample.offset);
+    framePhone_.orientation = quatNormalized(heading * sample.tilt);
+    framePhone_.screenRight = rotate(framePhone_.orientation, {1,0,0});
+    framePhone_.screenUp = rotate(framePhone_.orientation, {0,1,0});
+    framePhone_.screenNormal = rotate(framePhone_.orientation, {0,0,1});
+    framePhone_.screenCenter = framePhone_.position + framePhone_.screenNormal * sample.screenOffset;
+    framePhoneBodyScale_ = sample.bodyScale;
+    framePhoneScreenScale_ = sample.screenScale;
+}
+
 void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* codec) const {
+    const bool bypassPhonePose = !state.started || state.uiPaused || state.attractMode ||
+        state.camera.firstPerson || !state.player.alive || state.player.downed || state.dead ||
+        state.upgradeMenu.active || state.phoneDisplay.presentationBlend > 0.0f || (codec && codec->open);
+    preparePhonePose(state, bypassPhonePose);
     // All passes use this draw's pose inputs. Mirrored instances only translate the result.
     humanVerticesReady_.fill(false);
     if (enemyPoseTrace_) enemyPoseObservation_ = {};
@@ -2650,7 +2689,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     if(shadowQuality==render_contract::ShadowQuality::Cheap){
     const bool island = usesFieldIsland(state);
     glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
-    if(!menuPresentation&&!state.camera.firstPerson&&state.player.alive)drawGroundShadow(state.phoneTransform.position,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,state.player.pos.x,state.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
+    if(!menuPresentation&&!state.camera.firstPerson&&state.player.alive)drawGroundShadow(framePhone_.position,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,state.player.pos.x,state.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
     if(!menuPresentation&&state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive)drawGroundShadow(peer.player.pos,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,peer.player.pos.x,peer.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
     if(!menuPresentation){
     const float shadowTileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
@@ -2667,23 +2706,23 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     const GLboolean phoneDepthWasEnabled=developerPhoneOverlay?glIsEnabled(GL_DEPTH_TEST):GL_FALSE;
     if(developerPhoneOverlay)glDisable(GL_DEPTH_TEST);
     if (developerPhoneOverlay || state.phoneVisual.visible || state.upgradeMenu.active) {
-        const Vec3 phonePos=state.phoneTransform.position;
+        const Vec3 phonePos=framePhone_.position;
         const auto& pv=state.phoneVisual;
-        const Quat phoneOrientation=state.phoneTransform.orientation;
+        const Quat phoneOrientation=framePhone_.orientation;
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneMetal,VisualIdentity::PhoneBody));
-        if(phoneModelList_) drawStaticModel(phoneModelList_,phonePos,pv.bodyScale,phoneOrientation);
-        else drawBox(phonePos,{PHONE_BODY_WIDTH*pv.bodyScale.x,PHONE_BODY_HEIGHT*pv.bodyScale.y,PHONE_BODY_DEPTH},phoneOrientation,VisualIdentity::PhoneBody.r,VisualIdentity::PhoneBody.g,VisualIdentity::PhoneBody.b);}
+        if(phoneModelList_) drawStaticModel(phoneModelList_,phonePos,framePhoneBodyScale_,phoneOrientation);
+        else drawBox(phonePos,{PHONE_BODY_WIDTH*framePhoneBodyScale_.x,PHONE_BODY_HEIGHT*framePhoneBodyScale_.y,PHONE_BODY_DEPTH},phoneOrientation,VisualIdentity::PhoneBody.r,VisualIdentity::PhoneBody.g,VisualIdentity::PhoneBody.b);}
         const float glow=std::min(1.0f,0.45f+pv.screenGlow*0.36f);
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneGlass,{VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow}));
-        drawBox(state.phoneTransform.screenCenter,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*pv.screenScale.x,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*pv.screenScale.y,PHONE_SCREEN_DEPTH*0.30f},phoneOrientation,VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow);}
+        drawBox(framePhone_.screenCenter,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*framePhoneScreenScale_.x,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*framePhoneScreenScale_.y,PHONE_SCREEN_DEPTH*0.30f},phoneOrientation,VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow);}
         if(developerPhoneOverlay||(state.phoneDisplay.mode!=PhoneDisplayMode::Off&&state.phoneDisplay.mode!=PhoneDisplayMode::Death))
             drawPhoneDisplayTexture(state, codec);
         const float idleScreenAura=0.055f+(openSky?1.0f-render_contract::celestialDaylight(atmosphereInputs.time):0.42f)*0.085f;
         glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glDepthMask(GL_FALSE);
-        drawBox(state.phoneTransform.screenCenter+state.phoneTransform.screenNormal*0.010f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*1.055f,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*1.035f,PHONE_SCREEN_DEPTH*0.18f},phoneOrientation,state.phoneDisplay.emissionColor.x,state.phoneDisplay.emissionColor.y,state.phoneDisplay.emissionColor.z,idleScreenAura);
+        drawBox(framePhone_.screenCenter+framePhone_.screenNormal*0.010f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*1.055f,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*1.035f,PHONE_SCREEN_DEPTH*0.18f},phoneOrientation,state.phoneDisplay.emissionColor.x,state.phoneDisplay.emissionColor.y,state.phoneDisplay.emissionColor.z,idleScreenAura);
         glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);
         const float captureAura=clampf(pv.captureContactAmount*0.72f+std::max(0.0f,pv.ingestBulge)*0.58f+captureActivity*0.34f+completionAfterglow*0.42f,0.0f,1.0f);
-        if(captureAura>0.015f){glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glDepthMask(GL_FALSE);const float pulse=0.92f+0.08f*std::sin(state.time*24.0f);drawBox(state.phoneTransform.screenCenter+state.phoneTransform.screenNormal*0.012f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*(1.04f+captureAura*0.12f)*pulse,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*(1.03f+captureAura*0.10f)*pulse,PHONE_SCREEN_DEPTH*0.22f},phoneOrientation,VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.14f+captureAura*0.24f);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);}
+        if(captureAura>0.015f){glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glDepthMask(GL_FALSE);const float pulse=0.92f+0.08f*std::sin(state.time*24.0f);drawBox(framePhone_.screenCenter+framePhone_.screenNormal*0.012f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*(1.04f+captureAura*0.12f)*pulse,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*(1.03f+captureAura*0.10f)*pulse,PHONE_SCREEN_DEPTH*0.22f},phoneOrientation,VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.14f+captureAura*0.24f);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);}
     }
     if(developerPhoneOverlay&&phoneDepthWasEnabled)glEnable(GL_DEPTH_TEST);
     if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){

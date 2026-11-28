@@ -1689,6 +1689,7 @@ void printUsage() {
     std::printf("  --combat-render-stress  Measure ten repeated kill/capture/respawn cycles.\n");
     std::printf("  --combat-crowd-stress   Measure repeated six-enemy overlapping combat waves.\n");
     std::printf("  --enemy-pose-hz N     Hold native enemy skeletal poses at N Hz (0: full rate).\n");
+    std::printf("  --phone-pose-hz N     Hold local phone body poses at N Hz (0: full rate).\n");
     std::printf("  --enemy-pose-trace    Record pose work and digests during capture or crowd stress.\n");
     std::printf("  --capture-soul-lifecycle DIR  Capture two annotated soul lifecycle cycles.\n");
     std::printf("  --capture-enemy-motion DIR  Capture a close native enemy motion reel.\n");
@@ -2589,8 +2590,10 @@ int main(int argc, char** argv) {
     if(captureCinematic)captureDemoDir=captureCinematicDir;
     const bool captureDemo=captureDemoDir!=nullptr;
     const int enemyPoseHz=argInt(argc,argv,"--enemy-pose-hz",0);
+    const int phonePoseHz=argInt(argc,argv,"--phone-pose-hz",0);
     const bool enemyPoseTrace=hasArg(argc,argv,"--enemy-pose-trace");
     if(enemyPoseHz<0||enemyPoseHz>60){std::fprintf(stderr,"Enemy pose cadence must be between 0 and 60 Hz.\n");return 2;}
+    if(phonePoseHz<0||phonePoseHz>60){std::fprintf(stderr,"Phone pose cadence must be between 0 and 60 Hz.\n");return 2;}
     const bool captureHideHud=hasArg(argc,argv,"--capture-hide-hud");
     const char* perfTracePath=argValue(argc,argv,"--perf-trace");
     const char* evidenceScenario=argValue(argc,argv,"--evidence-scenario");
@@ -2929,6 +2932,7 @@ int main(int argc, char** argv) {
 
     host.renderer.setAssetRoot(assetRoot/"models");
     host.renderer.setEnemyPoseSampling(enemyPoseHz,enemyPoseTrace);
+    host.renderer.setPhonePoseSampling(phonePoseHz);
     glfwSetWindowTitle(window,"Data");
     // Let the platform compositor pace presentation while gameplay remains fixed
     // at 60 Hz. The renderer interpolates camera state between simulation ticks.
