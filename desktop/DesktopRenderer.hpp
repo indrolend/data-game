@@ -95,6 +95,7 @@ private:
     mutable room_environment::RoomGeometryCapacityPlan frameRoomGeometry_{};
     mutable world::finite_ground::Footprint frameGroundFootprint_{};
     mutable bool shadowGeometryPass_ = false;
+    mutable bool shadowReceiverPass_ = false;
     mutable render_contract::ShadowQuality frameShadowQuality_ = render_contract::ShadowQuality::Off;
     mutable float shadowProjection_[16]{};
     mutable float shadowView_[16]{};
