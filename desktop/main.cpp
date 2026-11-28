@@ -1832,7 +1832,7 @@ int argInt(int argc,char** argv,const char* expected,int fallback=0){const char*
 float argFloat(int argc,char** argv,const char* expected,float fallback){const char* value=argValue(argc,argv,expected);if(!value)return fallback;try{return std::stof(value);}catch(...){return fallback;}}
 bool captureFramebuffer(const std::filesystem::path& path,int width,int height,std::uint64_t* fileHash=nullptr){std::error_code directoryError;if(path.has_parent_path())std::filesystem::create_directories(path.parent_path(),directoryError);if(directoryError)return false;std::vector<unsigned char> pixels(static_cast<std::size_t>(width)*height*3u);glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());std::ofstream out(path,std::ios::binary);if(!out)return false;const std::string header="P6\n"+std::to_string(width)+" "+std::to_string(height)+"\n255\n";out.write(header.data(),static_cast<std::streamsize>(header.size()));std::uint64_t hash=lighting_evidence::fnv1a(lighting_evidence::Fnv1aOffset,header.data(),header.size());for(int y=height-1;y>=0;--y){const char* row=reinterpret_cast<const char*>(pixels.data()+static_cast<std::size_t>(y)*width*3u);out.write(row,static_cast<std::streamsize>(width*3));hash=lighting_evidence::fnv1a(hash,row,static_cast<std::size_t>(width)*3u);}if(fileHash)*fileHash=hash;return static_cast<bool>(out);}
 
-bool captureLiveFramebuffer(const GameState& state,int width,int height,std::filesystem::path& imagePath){
+bool captureLiveFramebuffer(const GameState& state,const DesktopRenderer::ShadowObservation& shadow,int width,int height,std::filesystem::path& imagePath){
     const auto milliseconds=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     const auto plan=room_environment::roomPlan(state.roomSeed,state.roomIndex);
     const std::filesystem::path directory=std::filesystem::path(DB_DEVELOPMENT_ARTIFACT_ROOT)/"runtime-captures";
@@ -1854,6 +1854,19 @@ bool captureLiveFramebuffer(const GameState& state,int width,int height,std::fil
         <<"camera_target="<<state.camera.lookTarget.x<<','<<state.camera.lookTarget.y<<','<<state.camera.lookTarget.z<<'\n'
         <<"graphics_preset="<<state.localSettings.graphicsPreset<<'\n'
         <<"shadows="<<(state.localSettings.shadows?1:0)<<'\n'
+        <<"shadow_requested="<<shadowQualityName(shadow.requested)<<'\n'
+        <<"shadow_effective="<<shadowQualityName(shadow.effective)<<'\n'
+        <<"shadow_mapped_ready="<<shadow.mappedReady<<'\n'
+        <<"shadow_source="<<(shadow.localFixture?"ceiling-fixture":(shadow.directional?"directional":"none"))<<'\n'
+        <<"shadow_source_index="<<shadow.sourceIndex<<'\n'
+        <<"shadow_resolution="<<shadow.resolution<<'\n'
+        <<"shadow_coverage="<<shadow.coverage<<'\n'
+        <<"shadow_bias="<<shadow.biasFactor<<','<<shadow.biasUnits<<'\n'
+        <<"shadow_projection_hash="<<shadow.projectionHash<<'\n'
+        <<"camera_fov="<<state.camera.verticalFovDegrees<<'\n'
+        <<"camera_first_person="<<state.camera.firstPerson<<'\n'
+        <<"framebuffer_size="<<width<<','<<height<<'\n'
+        <<"simulation_time="<<state.time<<'\n'
         <<"started="<<(state.started?1:0)<<'\n'<<"paused="<<(state.uiPaused?1:0)<<'\n'
         <<"attract_mode="<<(state.attractMode?1:0)<<'\n';
     return static_cast<bool>(metadata);
@@ -3344,7 +3357,7 @@ int main(int argc, char** argv) {
             host.liveCaptureRequested=false;
             glFinish();
             std::filesystem::path liveCapturePath;
-            const bool captured=captureLiveFramebuffer(renderState,framebufferWidth,framebufferHeight,liveCapturePath);
+            const bool captured=captureLiveFramebuffer(renderState,host.renderer.lastShadowObservation(),framebufferWidth,framebufferHeight,liveCapturePath);
             std::printf("LIVE_CAPTURE_%s path=%s frame=%d seed=%d room=%d\n",captured?"OK":"FAILED",liveCapturePath.string().c_str(),renderState.frame,renderState.roomSeed,renderState.roomIndex);
             std::fflush(stdout);
         }
