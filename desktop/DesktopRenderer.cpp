@@ -947,6 +947,8 @@ void renderPhoneDisplayPixels(const GameState& state, const DeveloperCodecState*
 }
 
 std::uint64_t phoneDisplayRenderKey(const GameState& state, const DeveloperCodecState* codec) {
+    if(state.dead || state.phoneDisplay.mode == PhoneDisplayMode::Off ||
+       state.phoneDisplay.mode == PhoneDisplayMode::Death)return 0;
     std::uint64_t hash = 1469598103934665603ull;
     hashPhoneDisplayValue(hash, codec && codec->open ? 1u : 0u);
     if (codec && codec->open) {
@@ -1104,12 +1106,14 @@ void DesktopRenderer::drawSecretTvScreen(const GameState& state, float phoneProx
 }
 
 void DesktopRenderer::drawPhoneDisplayTexture(const GameState& state, const DeveloperCodecState* codec) const {
-    if (!phoneDisplayTexture_) glGenTextures(1, &phoneDisplayTexture_);
-    glBindTexture(GL_TEXTURE_2D, phoneDisplayTexture_);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    if (!phoneDisplayTexture_) {
+        glGenTextures(1, &phoneDisplayTexture_);
+        glBindTexture(GL_TEXTURE_2D, phoneDisplayTexture_);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    } else glBindTexture(GL_TEXTURE_2D, phoneDisplayTexture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     const std::uint64_t renderKey = phoneDisplayRenderKey(state, codec);
     if (!phoneDisplayCacheValid_ || renderKey != phoneDisplayCacheKey_ || !phoneDisplayTextureAllocated_) {
