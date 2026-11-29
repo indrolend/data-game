@@ -21,7 +21,7 @@ class DesktopRenderer {
 public:
     static void drawBox(const Vec3& position, const Vec3& scale, float pitch, float yaw, float roll, float r, float g, float b, float a = 1.0f);
     static void drawBox(const Vec3& position, const Vec3& scale, const Quat& orientation, float r, float g, float b, float a=1.0f);
-    void setAssetRoot(const std::filesystem::path& root);
+    bool setAssetRoot(const std::filesystem::path& root);
     void resize(int width, int height);
     void setHudVisible(bool visible);
     void setEnemyPoseSampling(int hz, bool trace);

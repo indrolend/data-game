@@ -365,83 +365,6 @@ void drawGroundShadow(const Vec3& caster, float halfWidth, float halfDepth, floa
     }
 }
 
-void roundedEllipsoid(const Vec3& p, const Vec3& scale, float pitch, float yaw, float roll, float r, float g, float b) {
-    constexpr int segments = 7;
-    constexpr int rings = 5;
-    glPushMatrix();
-    glTranslatef(p.x, p.y, p.z);
-    glRotatef(yaw * 180.0f / PI, 0, 1, 0);
-    glRotatef(pitch * 180.0f / PI, 1, 0, 0);
-    glRotatef(roll * 180.0f / PI, 0, 0, 1);
-    glScalef(scale.x, scale.y, scale.z);
-    gradedColor(r,g,b);
-    auto vertex = [](int ring, int segment) {
-        const float v = static_cast<float>(ring) / static_cast<float>(rings);
-        const float phi = -PI * 0.5f + v * PI;
-        const float u = static_cast<float>(segment) / static_cast<float>(segments);
-        const float theta = u * PI * 2.0f;
-        const float cp = std::cos(phi);
-        const float x=std::cos(theta)*cp, y=std::sin(phi), z=std::sin(theta)*cp;
-        glNormal3f(x,y,z); glVertex3f(x*0.5f,y*0.5f,z*0.5f);
-    };
-    glBegin(GL_TRIANGLES);
-    for (int ring = 0; ring < rings; ++ring) {
-        for (int seg = 0; seg < segments; ++seg) {
-            const int nextSeg = (seg + 1) % segments;
-            vertex(ring, seg); vertex(ring + 1, seg); vertex(ring + 1, nextSeg);
-            vertex(ring, seg); vertex(ring + 1, nextSeg); vertex(ring, nextSeg);
-        }
-    }
-    glEnd();
-    glPopMatrix();
-}
-
-void drawProceduralHumanDesktop(const TargetState& target, float time, float r, float g, float b) {
-    const HumanVisualSpec& spec = HUMAN_VISUAL_SPEC;
-    const bool aliveHuman = !target.slurpable;
-    const HumanBodyPresentation body=target.humanBodyPresentation();
-    const HumanVisualPose pose = makeHumanVisualPose(target.visualYaw, target.scale, time, target.visualReaction, aliveHuman, body);
-    if (pose.scale <= 0.001f) return;
-    const float s = pose.scale;
-    const float collapseScale = std::max(0.18f, 1.0f - pose.collapse * 0.62f);
-    const Vec3 root = target.pos + Vec3{0.0f, spec.rootGroundOffset + pose.rootBob, 0.0f};
-    const float yaw = pose.yaw;
-    const Vec3 forward{-std::sin(yaw),0,-std::cos(yaw)};
-    const Vec3 right{std::cos(yaw),0,-std::sin(yaw)};
-    const float footY=0.03f*s;
-    const float shinY=footY+spec.footHeight*s*0.5f+spec.shinLength*s*0.5f;
-    const float thighY=footY+spec.footHeight*s+spec.shinLength*s+spec.thighLength*s*0.5f;
-    const float pelvisY=footY+spec.footHeight*s+spec.shinLength*s+spec.thighLength*s+spec.pelvisHeight*s*0.5f;
-    const float torsoY=pelvisY+(spec.pelvisHeight+spec.torsoHeight)*s*0.5f;
-    const float headY=spec.totalHeight*s-spec.headRadius*s;
-    const float armY=torsoY+spec.torsoHeight*s*0.18f;
-    roundedEllipsoid(root+Vec3{0,pelvisY*collapseScale,0},{spec.pelvisWidth*s,spec.pelvisHeight*s*collapseScale,spec.pelvisDepth*s},0,yaw,0,r,g,b);
-    roundedEllipsoid(root+Vec3{0,torsoY*collapseScale,0}+forward*((pose.hitLean + pose.vacuumLean * 0.06f)*s),{spec.torsoWidth*s,spec.torsoHeight*s*collapseScale,spec.torsoDepth*s},pose.torsoPitch,yaw,pose.torsoRoll,r,g,b);
-    roundedEllipsoid(root+Vec3{0,headY,0}+forward*(pose.headPitch*0.03f),{spec.headRadius*2*s,spec.headRadius*2*s,spec.headRadius*2*s},pose.headPitch,yaw,0,r,g,b);
-    for (int side : {-1,1}) {
-        const float armSwing=side<0?pose.leftArmSwing:pose.rightArmSwing;
-        const float legSwing=side<0?pose.leftLegSwing:pose.rightLegSwing;
-        const Vec3 shoulder=root+right*(side*spec.shoulderWidth*0.5f*s)+Vec3{0,armY,0};
-        roundedEllipsoid(shoulder+forward*(armSwing*0.06f*s)+Vec3{0,-spec.upperArmLength*0.5f*s*collapseScale,0},{0.055f*s,spec.upperArmLength*s*collapseScale,0.065f*s},armSwing,yaw,0,r,g,b);
-        roundedEllipsoid(shoulder+forward*(armSwing*0.11f*s)+Vec3{0,-(spec.upperArmLength+spec.forearmLength*0.5f)*s*collapseScale,0},{0.052f*s,spec.forearmLength*s*collapseScale,0.060f*s},armSwing*0.7f,yaw,0,r,g,b);
-        roundedEllipsoid(shoulder+forward*(armSwing*0.14f*s)+Vec3{0,-(spec.upperArmLength+spec.forearmLength)*s,0},{spec.handSize*s,spec.handSize*s,spec.handSize*0.75f*s},0,yaw,0,r,g,b);
-        const Vec3 hip=root+right*(side*spec.pelvisWidth*0.28f*s);
-        Vec3 thighCenter=hip+forward*(legSwing*0.05f*s)+Vec3{0,thighY*collapseScale,0};
-        Vec3 shinCenter=hip-forward*(legSwing*0.05f*s)+Vec3{0,shinY*collapseScale,0};
-        Vec3 footCenter=hip+forward*(spec.footLength*0.25f*s+legSwing*0.04f*s)+Vec3{0,footY,0};
-        if(body.authoritative()){
-            const Vec3 local=side<0?body.leftFootTarget():body.rightFootTarget();
-            footCenter=target.pos+(right*local.x-forward*local.z+Vec3{0,local.y,0})*s
-                +Vec3{0,spec.footHeight*s*0.5f,0};
-            const Vec3 hipJoint=hip+Vec3{0,(spec.footHeight+spec.shinLength+spec.thighLength)*s*collapseScale,0};
-            const Vec3 knee=(hipJoint+footCenter)*0.5f+forward*(0.055f*s);
-            thighCenter=(hipJoint+knee)*0.5f;shinCenter=(knee+footCenter)*0.5f;
-        }
-        roundedEllipsoid(thighCenter,{0.075f*s,spec.thighLength*s*collapseScale,0.080f*s},legSwing,yaw,0,r,g,b);
-        roundedEllipsoid(shinCenter,{0.070f*s,spec.shinLength*s*collapseScale,0.075f*s},-legSwing*0.65f,yaw,0,r,g,b);
-        roundedEllipsoid(footCenter,{0.075f*s,spec.footHeight*s,spec.footLength*s},0,yaw,0,r,g,b);
-    }
-}
 Quat quaternionFromEulerXYZ(float x,float y,float z) {
     const float c1=std::cos(x*0.5f),c2=std::cos(y*0.5f),c3=std::cos(z*0.5f),s1=std::sin(x*0.5f),s2=std::sin(y*0.5f),s3=std::sin(z*0.5f);
     return {s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3+s1*s2*c3,c1*c2*c3-s1*s2*s3};
@@ -484,7 +407,7 @@ unsigned int compileStaticModel(const StaticModelData& model, bool shadow = fals
 
 }
 
-void DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
+bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     tvGifWall_.load(root.parent_path()/"tv-gifs");
     const std::filesystem::path fontRoot = root.parent_path() / "fonts";
     const bool menuRegularLoaded = menuRegularFont.load(fontRoot / "SourceSans3-Regular.ttf");
@@ -545,7 +468,17 @@ void DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     const bool phoneLoaded=phone.load((root/"phone.dbmesh").string());
     enemyPoseSamples_.fill({});
     const bool humanLoaded=humanModel_.load((root/"human.dbhuman").string());
-    phoneModelList_=phoneLoaded?compileStaticModel(phone):0; phoneShadowList_=phoneLoaded?compileStaticModel(phone,true):0;
+    if(!phoneLoaded || !humanLoaded){
+        std::fprintf(stderr,"REQUIRED_MODEL_FAILED root=%s phone=%d human=%d\\n",
+            root.string().c_str(),phoneLoaded?1:0,humanLoaded?1:0);
+        return false;
+    }
+    phoneModelList_=compileStaticModel(phone);
+    phoneShadowList_=compileStaticModel(phone,true);
+    if(!phoneModelList_ || !phoneShadowList_){
+        std::fprintf(stderr,"PHONE_MODEL_COMPILATION_FAILED\\n");
+        return false;
+    }
     commonTreeModelList_=commonTree.load((root/"environment"/"common-tree.dbmesh").string())?compileStaticModel(commonTree):0;
     twistedTreeModelList_=twistedTree.load((root/"environment"/"twisted-tree.dbmesh").string())?compileStaticModel(twistedTree):0;
     deadTreeModelList_=deadTree.load((root/"environment"/"dead-tree.dbmesh").string())?compileStaticModel(deadTree):0;
@@ -559,7 +492,8 @@ void DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     cityWallDoorBayModelList_=cityWallDoorBay.load((root/"environment"/"city"/"wall-door-bay.dbmesh").string())?compileStaticModel(cityWallDoorBay):0;
     cityWallCornerModelList_=cityWallCorner.load((root/"environment"/"city"/"wall-corner.dbmesh").string())?compileStaticModel(cityWallCorner):0;
     cityCrownModelList_=cityCrown.load((root/"environment"/"city"/"crown.dbmesh").string())?compileStaticModel(cityCrown,false,true):0;
-    std::printf("Models: phone=%s flower=prismatic human=%s trees=%s/%s/%s/%s cityModules=%s/%s/%s/%s/%s structural=%s/%s/%s/%s menuFont=%s/%s birds=%s foliage=%s photos=%s/%s/%s/%s/%s/%s\n",phoneModelList_?"loaded":"fallback",humanLoaded?"loaded":"fallback",commonTreeModelList_?"common":"off",twistedTreeModelList_?"twisted":"off",deadTreeModelList_?"dead":"off",pineTreeModelList_?"pine":"off",cityWindowBayModelList_?"window":"off",cityWindowBaySmallModelList_?"small-window":"off",cityDoorBayModelList_?"door":"off",cityDoorWindowBayModelList_?"door-window":"off",cityCorniceModelList_?"cornice":"off",cityWallWindowBayModelList_?"wall-window":"off",cityWallDoorBayModelList_?"wall-door":"off",cityWallCornerModelList_?"corner":"off",cityCrownModelList_?"crown":"off",menuRegularLoaded?"regular":"bitmap",menuSemiboldLoaded?"semibold":"bitmap",birdSpriteLoaded?"v-atlas":"off",foliageLoaded?"cc0-fir":"fallback",grassPhotoLoaded?"grass":"procedural",barkPhotoLoaded?"bark":"off",stonePhotoLoaded?"stone":"off",metalPhotoLoaded?"metal":"off",sandPhotoLoaded?"sand":"off",sterileTileLoaded?"sterile":"off");
+    std::printf("Models: phone=%s flower=prismatic human=%s trees=%s/%s/%s/%s cityModules=%s/%s/%s/%s/%s structural=%s/%s/%s/%s menuFont=%s/%s birds=%s foliage=%s photos=%s/%s/%s/%s/%s/%s\n","loaded","loaded",commonTreeModelList_?"common":"off",twistedTreeModelList_?"twisted":"off",deadTreeModelList_?"dead":"off",pineTreeModelList_?"pine":"off",cityWindowBayModelList_?"window":"off",cityWindowBaySmallModelList_?"small-window":"off",cityDoorBayModelList_?"door":"off",cityDoorWindowBayModelList_?"door-window":"off",cityCorniceModelList_?"cornice":"off",cityWallWindowBayModelList_?"wall-window":"off",cityWallDoorBayModelList_?"wall-door":"off",cityWallCornerModelList_?"corner":"off",cityCrownModelList_?"crown":"off",menuRegularLoaded?"regular":"bitmap",menuSemiboldLoaded?"semibold":"bitmap",birdSpriteLoaded?"v-atlas":"off",foliageLoaded?"cc0-fir":"fallback",grassPhotoLoaded?"grass":"procedural",barkPhotoLoaded?"bark":"off",stonePhotoLoaded?"stone":"off",metalPhotoLoaded?"metal":"off",sandPhotoLoaded?"sand":"off",sterileTileLoaded?"sterile":"off");
+    return true;
 }
 
 void DesktopRenderer::resize(int width, int height) {
@@ -1714,10 +1648,9 @@ void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_envi
     }
     doorwayView.clear();
     if(!state.camera.firstPerson&&state.player.alive){
-        if(phoneModelList_)drawStaticModel(phoneModelList_,framePhone_.position,framePhoneBodyScale_,framePhone_.orientation);
-        else drawBox(framePhone_.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},framePhone_.orientation,0,0,0);
+        drawStaticModel(phoneModelList_,framePhone_.position,framePhoneBodyScale_,framePhone_.orientation);
     }
-    if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){if(phoneModelList_)drawStaticModel(phoneModelList_,peer.phoneTransform.position,peer.phoneVisual.bodyScale,peer.phoneTransform.orientation);else drawBox(peer.phoneTransform.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},peer.phoneTransform.orientation,0,0,0);}
+    if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){drawStaticModel(phoneModelList_,peer.phoneTransform.position,peer.phoneVisual.bodyScale,peer.phoneTransform.orientation);}
     const float tileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;const auto setting=plan.setting;
     for (int offset = -1; offset <= 1; ++offset) {
         doorwayView.select(offset);
@@ -1727,8 +1660,7 @@ void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_envi
             auto target = source;
             target.pos.z = tileOrigin + static_cast<float>(offset) * ROOM_DEPTH +
                 (target.pos.z - std::floor((target.pos.z + ROOM_DEPTH * 0.5f) / ROOM_DEPTH) * ROOM_DEPTH);
-            if (humanModel_.valid()) drawHumanModel(target, state.time, setting, slot, true);
-            else drawProceduralHumanDesktop(target, state.time, 0, 0, 0);
+            drawHumanModel(target, state.time, setting, slot, true);
         }
     }
     shadowGeometryPass_=false;
@@ -2745,8 +2677,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         const auto& pv=state.phoneVisual;
         const Quat phoneOrientation=framePhone_.orientation;
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneMetal,VisualIdentity::PhoneBody));
-        if(phoneModelList_) drawStaticModel(phoneModelList_,phonePos,framePhoneBodyScale_,phoneOrientation);
-        else drawBox(phonePos,{PHONE_BODY_WIDTH*framePhoneBodyScale_.x,PHONE_BODY_HEIGHT*framePhoneBodyScale_.y,PHONE_BODY_DEPTH},phoneOrientation,VisualIdentity::PhoneBody.r,VisualIdentity::PhoneBody.g,VisualIdentity::PhoneBody.b);}
+        drawStaticModel(phoneModelList_,phonePos,framePhoneBodyScale_,phoneOrientation);}
         const float glow=std::min(1.0f,0.45f+pv.screenGlow*0.36f);
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneGlass,{VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow}));
         drawBox(framePhone_.screenCenter,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*framePhoneScreenScale_.x,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*framePhoneScreenScale_.y,PHONE_SCREEN_DEPTH*0.30f},phoneOrientation,VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow);}
@@ -2763,7 +2694,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){
         const auto& pv=peer.phoneVisual;
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneMetal,{0.32f,0.86f,1.0f}));
-        if(phoneModelList_)drawStaticModel(phoneModelList_,peer.phoneTransform.position,pv.bodyScale,peer.phoneTransform.orientation);else drawBox(peer.phoneTransform.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},peer.phoneTransform.orientation,0.32f,0.86f,1.0f);}
+        drawStaticModel(phoneModelList_,peer.phoneTransform.position,pv.bodyScale,peer.phoneTransform.orientation);}
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneGlass,{0.05f,0.55f,0.78f}));
         drawBox(peer.phoneTransform.screenCenter,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y,PHONE_SCREEN_DEPTH*0.30f},peer.phoneTransform.orientation,0.05f,0.55f,0.78f);}
     }
@@ -2797,8 +2728,8 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         target.tetherAnchor.z+=mirrorShift;target.tetherDestination.z+=mirrorShift;target.latchPoint.z+=mirrorShift;
         target.pos = p;
         if (!target.slurpable) {
-            const auto setting=plan.setting;const VisualColor damageColor=humanDamageSurfaceColor(enemyShellColor(target.brute,target.attackVariant,state.roomIndex),setting,target.armor,target.brute?4.0f:2.0f,target.slurpable,target.hitFlash);
-            if(humanModel_.valid())drawHumanModel(target,state.time,setting,slot);else drawProceduralHumanDesktop(target,state.time,damageColor.r,damageColor.g,damageColor.b);
+            const auto setting=plan.setting;
+            drawHumanModel(target,state.time,setting,slot);
         }
         if (target.slurpable && target.soulCubeAmount > 0.001f) {
             const auto& sv=target.soulVisual;

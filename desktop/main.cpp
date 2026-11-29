@@ -2932,7 +2932,12 @@ int main(int argc, char** argv) {
     glfwSetWindowFocusCallback(window, windowFocusCallback);
     glfwSetFramebufferSizeCallback(window, framebufferCallback);
 
-    host.renderer.setAssetRoot(assetRoot/"models");
+    if(!host.renderer.setAssetRoot(assetRoot/"models")){
+        host.audio.stopAll();
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return 1;
+    }
     host.renderer.setEnemyPoseSampling(enemyPoseHz,enemyPoseTrace);
     host.renderer.setPhonePoseSampling(phonePoseHz,paperPhone);
     glfwSetWindowTitle(window,"Data");
