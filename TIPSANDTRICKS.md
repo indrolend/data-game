@@ -53,4 +53,3 @@ Copy concise diagnostic output while preserving terminal visibility:
 
 ## Historical references
 
-- docs/archive/STRUCTURAL_POLISH.md
