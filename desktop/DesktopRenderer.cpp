@@ -370,17 +370,14 @@ Quat quaternionFromEulerXYZ(float x,float y,float z) {
     return {s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3+s1*s2*c3,c1*c2*c3-s1*s2*s3};
 }
 
-unsigned int compileStaticModel(const StaticModelData& model, bool shadow = false, bool inheritColor = false) {
+unsigned int compileStaticModel(const StaticModelData& model, bool inheritColor = false) {
     if (!model.valid()) return 0;
     const GLuint list=glGenLists(1);
     if (!list) return 0;
     glNewList(list,GL_COMPILE);
     for(const StaticModelBatch& batch:model.batches) {
-        // Shadow display lists are drawn inside one renderer-owned blended pass.
-        // Do not let source-material alpha toggle that pass off partway through
-        // a multi-batch model, which would make subsequent shadow batches opaque.
-        const bool translucent=!shadow&&batch.color[3]<0.995f;if(translucent){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);}
-        if(shadow) glColor4f(0.012f,0.018f,0.022f,0.28f); else if(!inheritColor) gradedColor(batch.color[0],batch.color[1],batch.color[2],batch.color[3]);
+        const bool translucent=batch.color[3]<0.995f;if(translucent){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);}
+        if(!inheritColor) gradedColor(batch.color[0],batch.color[1],batch.color[2],batch.color[3]);
         glBegin(GL_TRIANGLES);
         for(std::uint32_t i=batch.start;i+2<batch.start+batch.count;i+=3) {
             const std::size_t a=static_cast<std::size_t>(i)*3u;
@@ -469,14 +466,13 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     enemyPoseSamples_.fill({});
     const bool humanLoaded=humanModel_.load((root/"human.dbhuman").string());
     if(!phoneLoaded || !humanLoaded){
-        std::fprintf(stderr,"REQUIRED_MODEL_FAILED root=%s phone=%d human=%d\\n",
+        std::fprintf(stderr,"REQUIRED_MODEL_FAILED root=%s phone=%d human=%d\n",
             root.string().c_str(),phoneLoaded?1:0,humanLoaded?1:0);
         return false;
     }
     phoneModelList_=compileStaticModel(phone);
-    phoneShadowList_=compileStaticModel(phone,true);
-    if(!phoneModelList_ || !phoneShadowList_){
-        std::fprintf(stderr,"PHONE_MODEL_COMPILATION_FAILED\\n");
+    if(!phoneModelList_){
+        std::fprintf(stderr,"PHONE_MODEL_COMPILATION_FAILED\n");
         return false;
     }
     commonTreeModelList_=commonTree.load((root/"environment"/"common-tree.dbmesh").string())?compileStaticModel(commonTree):0;
@@ -487,11 +483,11 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     cityWindowBaySmallModelList_=cityWindowBaySmall.load((root/"environment"/"city"/"window-bay-small.dbmesh").string())?compileStaticModel(cityWindowBaySmall):0;
     cityDoorBayModelList_=cityDoorBay.load((root/"environment"/"city"/"door-bay.dbmesh").string())?compileStaticModel(cityDoorBay):0;
     cityDoorWindowBayModelList_=cityDoorWindowBay.load((root/"environment"/"city"/"door-window-bay.dbmesh").string())?compileStaticModel(cityDoorWindowBay):0;
-    cityCorniceModelList_=cityCornice.load((root/"environment"/"city"/"cornice.dbmesh").string())?compileStaticModel(cityCornice,false,true):0;
+    cityCorniceModelList_=cityCornice.load((root/"environment"/"city"/"cornice.dbmesh").string())?compileStaticModel(cityCornice,true):0;
     cityWallWindowBayModelList_=cityWallWindowBay.load((root/"environment"/"city"/"wall-window-bay.dbmesh").string())?compileStaticModel(cityWallWindowBay):0;
     cityWallDoorBayModelList_=cityWallDoorBay.load((root/"environment"/"city"/"wall-door-bay.dbmesh").string())?compileStaticModel(cityWallDoorBay):0;
     cityWallCornerModelList_=cityWallCorner.load((root/"environment"/"city"/"wall-corner.dbmesh").string())?compileStaticModel(cityWallCorner):0;
-    cityCrownModelList_=cityCrown.load((root/"environment"/"city"/"crown.dbmesh").string())?compileStaticModel(cityCrown,false,true):0;
+    cityCrownModelList_=cityCrown.load((root/"environment"/"city"/"crown.dbmesh").string())?compileStaticModel(cityCrown,true):0;
     std::printf("Models: phone=%s flower=prismatic human=%s trees=%s/%s/%s/%s cityModules=%s/%s/%s/%s/%s structural=%s/%s/%s/%s menuFont=%s/%s birds=%s foliage=%s photos=%s/%s/%s/%s/%s/%s\n","loaded","loaded",commonTreeModelList_?"common":"off",twistedTreeModelList_?"twisted":"off",deadTreeModelList_?"dead":"off",pineTreeModelList_?"pine":"off",cityWindowBayModelList_?"window":"off",cityWindowBaySmallModelList_?"small-window":"off",cityDoorBayModelList_?"door":"off",cityDoorWindowBayModelList_?"door-window":"off",cityCorniceModelList_?"cornice":"off",cityWallWindowBayModelList_?"wall-window":"off",cityWallDoorBayModelList_?"wall-door":"off",cityWallCornerModelList_?"corner":"off",cityCrownModelList_?"crown":"off",menuRegularLoaded?"regular":"bitmap",menuSemiboldLoaded?"semibold":"bitmap",birdSpriteLoaded?"v-atlas":"off",foliageLoaded?"cc0-fir":"fallback",grassPhotoLoaded?"grass":"procedural",barkPhotoLoaded?"bark":"off",stonePhotoLoaded?"stone":"off",metalPhotoLoaded?"metal":"off",sandPhotoLoaded?"sand":"off",sterileTileLoaded?"sterile":"off");
     return true;
 }

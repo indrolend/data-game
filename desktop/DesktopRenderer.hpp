@@ -71,7 +71,6 @@ private:
     mutable int width_ = 1280;
     mutable int height_ = 720;
     unsigned int phoneModelList_ = 0;
-    unsigned int phoneShadowList_ = 0;
     unsigned int commonTreeModelList_ = 0;
     unsigned int twistedTreeModelList_ = 0;
     unsigned int deadTreeModelList_ = 0;
