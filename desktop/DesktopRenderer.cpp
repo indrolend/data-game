@@ -1219,6 +1219,9 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
     glBegin(GL_TRIANGLES);
     const float thinning=humanShellThinningAmount(
         target.armor,target.brute?4.0f:2.0f,target.slurpable);
+    const Vec3 critCenter=humanShellCritCenter();
+    const float shellAbsorption=
+        smoothStep01(clampf(thinning/0.44f,0.0f,1.0f))*0.075f;
     for(std::size_t i=0;i+8<vertices.size();i+=9){
         Vec3 a{vertices[i],vertices[i+1],vertices[i+2]};
         Vec3 b{vertices[i+3],vertices[i+4],vertices[i+5]};
@@ -1226,11 +1229,18 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
         if(thinning>0.0f){
             const std::size_t triangle=i/9;
             const Vec3 center=(a+b+c)*(1.0f/3.0f);
-            if(humanShellTriangleMissingTowardCrit(triangle,thinning,center))
-                continue;
-            a=humanShellAbsorbTowardCrit(a,triangle,thinning);
-            b=humanShellAbsorbTowardCrit(b,triangle,thinning);
-            c=humanShellAbsorbTowardCrit(c,triangle,thinning);
+            const float sample=humanShellTriangleDataSample(triangle);
+            const float threshold=clampf(
+                thinning*(0.56f+humanShellCritInfluence(center)*1.20f),
+                0.0f,0.72f);
+            if(sample<threshold)continue;
+            if(thinning>0.001f){
+                const float channel=0.30f+(1.0f-sample)*0.70f;
+                const float absorption=shellAbsorption*channel;
+                a=a+(critCenter-a)*absorption;
+                b=b+(critCenter-b)*absorption;
+                c=c+(critCenter-c)*absorption;
+            }
         }
         if(!shadow){
             Vec3 n{};

@@ -198,10 +198,6 @@ inline float humanShellTriangleDataSample(std::size_t triangleIndex) {
     return static_cast<float>(hash&0x00ffffffu)/16777216.0f;
 }
 
-inline bool humanShellTriangleMissing(std::size_t triangleIndex,float thinningAmount) {
-    return humanShellTriangleDataSample(triangleIndex)<thinningAmount;
-}
-
 inline Vec3 humanShellCritCenter() {
     return {0.0f,HUMAN_VISUAL_SPEC.totalHeight-HUMAN_VISUAL_SPEC.headRadius,0.0f};
 }
@@ -209,18 +205,6 @@ inline Vec3 humanShellCritCenter() {
 inline float humanShellCritInfluence(const Vec3& triangleCenter) {
     const Vec3 delta=triangleCenter-humanShellCritCenter();
     return smoothStep01(1.0f-clampf(std::sqrt(delta.x*delta.x+delta.y*delta.y+delta.z*delta.z)/0.72f,0.0f,1.0f));
-}
-
-inline bool humanShellTriangleMissingTowardCrit(std::size_t triangleIndex,float thinningAmount,const Vec3& triangleCenter) {
-    const float threshold=clampf(thinningAmount*(0.56f+humanShellCritInfluence(triangleCenter)*1.20f),0.0f,0.72f);
-    return humanShellTriangleDataSample(triangleIndex)<threshold;
-}
-
-inline Vec3 humanShellAbsorbTowardCrit(const Vec3& vertex,std::size_t triangleIndex,float thinningAmount) {
-    if(thinningAmount<=0.001f)return vertex;
-    const float damage=clampf(thinningAmount/0.44f,0.0f,1.0f);
-    const float channel=0.30f+(1.0f-humanShellTriangleDataSample(triangleIndex))*0.70f;
-    return vertex+(humanShellCritCenter()-vertex)*(smoothStep01(damage)*0.075f*channel);
 }
 
 inline HumanReactionVisual makeHumanReactionVisual(
