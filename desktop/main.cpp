@@ -2695,8 +2695,11 @@ int main(int argc, char** argv) {
     if (hasArg(argc, argv, "--parity-proximity-test")) {
         return runParityProximityTest();
     }
+    // Cocoa GLFW initialization can change the current directory to the bundle's
+    // Resources. Resolve a relative executable path while still in the launch directory.
+    const std::filesystem::path assetRoot=desktopAssetRoot(argv[0]);
     if (hasArg(argc, argv, "--model-test")) {
-        return runModelTest(desktopAssetRoot(argv[0]));
+        return runModelTest(assetRoot);
     }
 
     glfwSetErrorCallback(errorCallback);
@@ -2928,7 +2931,6 @@ int main(int argc, char** argv) {
         fixture.localSettings.particles=true;
         fixture.localSettings.fpsCounter=false;
     }
-    const std::filesystem::path assetRoot=desktopAssetRoot(argv[0]);
     host.audio.setAssetRoot(assetRoot/"audio");
 
     glfwSetWindowUserPointer(window, &host);
