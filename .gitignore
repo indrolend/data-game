@@ -16,10 +16,6 @@ __pycache__/
 *.rej
 *.before-*
 *~
-/godot/.godot/
-/godot/bin/
-/godot/evidence/
-/godot/runtime-assets/
 
 # Local Codex transcripts and exploratory telemetry packages are reproducible
 # working artifacts. Accepted captures and benchmark summaries are committed

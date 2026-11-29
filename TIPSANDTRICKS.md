@@ -38,12 +38,6 @@
 - Use interactive window control only for subjective input feel. Convert the
   resulting issue into a checked-in command stream or native fixture before
   claiming a fix, then replay the identical fixture for before/after evidence.
-- For an authentic native-to-Godot soul-capture check, run
-  `godot/scripts/agent_playtest.gd` with
-  `godot/tests/fixtures/agent_authentic_soul_capture.commands` and
-  `--authentic-playthrough`. The fixture uses only player inputs, asserts one
-  stored soul, emits an authoritative digest at every observation, and writes
-  a synchronized PNG.
 - Compare schema 5 `state_digest` sequences before comparing screenshots. The
   first digest mismatch is an authoritative gameplay divergence; matching
   digests with different frames or transforms isolates presentation behavior.
