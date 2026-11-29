@@ -63,7 +63,7 @@ private:
     mutable PhoneTransformState framePhone_;
     mutable Vec3 framePhoneBodyScale_;
     mutable Vec3 framePhoneScreenScale_;
-    static void drawFacetedRock(const room_environment::EnvironmentPropSpec& prop, int roomSeed, int roomIndex, int propIndex, float zOffset, const VisualColor& color, unsigned int texture=0, float textureWorldScale=1.0f);
+    static void drawFacetedRock(const room_environment::EnvironmentPropSpec& prop, int roomSeed, int roomIndex, int propIndex, float zOffset, const VisualColor& color, unsigned int texture, float textureWorldScale);
     static void drawSlopeWedge(const SlopeSupport& slope, float zOffset, const VisualColor& color);
     static void drawTaperedSegment(const Vec3& start,const Vec3& end,float startRadius,float endRadius,const VisualColor& color,int sides=8);
     TvGifWall tvGifWall_;

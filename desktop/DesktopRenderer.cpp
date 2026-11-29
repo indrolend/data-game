@@ -433,37 +433,26 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
         constexpr int size=512;
         std::ifstream input(path,std::ios::binary);
         std::vector<unsigned char> pixels(std::istreambuf_iterator<char>(input),{});
-        if(pixels.size()!=static_cast<std::size_t>(size*size*3))return false;
+        if(pixels.size()!=static_cast<std::size_t>(size*size*3)){
+            std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED path=%s\n",path.string().c_str());
+            return false;
+        }
         glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,size,size,0,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
-        return texture != 0;
+        if(texture)return true;
+        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED path=%s\n",path.string().c_str());
+        return false;
     };
     const auto materialRoot=root/"materials";
-    if(!loadPhotoMaterial(materialRoot/"photo-grass.rgb",fieldGrassTexture_)){
-        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-grass.rgb\n");
-        return false;
-    }
-    if(!loadPhotoMaterial(materialRoot/"photo-stone-runtime.rgb",stoneTexture_)){
-        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-stone-runtime.rgb\n");
-        return false;
-    }
-    if(!loadPhotoMaterial(materialRoot/"photo-metal-runtime.rgb",metalTexture_)){
-        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-metal-runtime.rgb\n");
-        return false;
-    }
-    if(!loadPhotoMaterial(materialRoot/"photo-sand.rgb",sandTexture_)){
-        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-sand.rgb\n");
-        return false;
-    }
-    if(!loadPhotoMaterial(materialRoot/"photo-sterile-tile.rgb",sterileTileTexture_)){
-        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-sterile-tile.rgb\n");
-        return false;
-    }
-    StaticModelData phone;
+    if(!loadPhotoMaterial(materialRoot/"photo-grass.rgb",fieldGrassTexture_))return false;
+    if(!loadPhotoMaterial(materialRoot/"photo-stone-runtime.rgb",stoneTexture_))return false;
+    if(!loadPhotoMaterial(materialRoot/"photo-metal-runtime.rgb",metalTexture_))return false;
+    if(!loadPhotoMaterial(materialRoot/"photo-sand.rgb",sandTexture_))return false;
+    if(!loadPhotoMaterial(materialRoot/"photo-sterile-tile.rgb",sterileTileTexture_))return false;
     const auto loadRequiredModel=[&](
         unsigned int& list,const std::filesystem::path& path,
         bool inheritColor=false){
@@ -475,17 +464,10 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
             path.string().c_str());
         return false;
     };
-    const bool phoneLoaded=phone.load((root/"phone.dbmesh").string());
+    if(!loadRequiredModel(phoneModelList_,root/"phone.dbmesh"))return false;
     enemyPoseSamples_.fill({});
-    const bool humanLoaded=humanModel_.load((root/"human.dbhuman").string());
-    if(!phoneLoaded || !humanLoaded){
-        std::fprintf(stderr,"REQUIRED_MODEL_FAILED root=%s phone=%d human=%d\n",
-            root.string().c_str(),phoneLoaded?1:0,humanLoaded?1:0);
-        return false;
-    }
-    phoneModelList_=compileStaticModel(phone);
-    if(!phoneModelList_){
-        std::fprintf(stderr,"PHONE_MODEL_COMPILATION_FAILED\n");
+    if(!humanModel_.load((root/"human.dbhuman").string())){
+        std::fprintf(stderr,"REQUIRED_MODEL_FAILED human.dbhuman\n");
         return false;
     }
     if(!loadRequiredModel(commonTreeModelList_,root/"environment"/"common-tree.dbmesh"))return false;
@@ -1541,16 +1523,16 @@ void DesktopRenderer::drawCityStreet(const GameState& state,int tileIndex,room_e
 
 void DesktopRenderer::drawFacetedRock(const room_environment::EnvironmentPropSpec& prop,int roomSeed,int roomIndex,int propIndex,float zOffset,const VisualColor& color,unsigned int texture,float textureWorldScale){
     const auto mesh=faceted_rock::makeVisualMesh(prop,roomSeed,roomIndex,propIndex,zOffset);
-    if(texture){glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,texture);}
+    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,texture);
     gradedColor(color.r,color.g,color.b);glBegin(GL_TRIANGLES);
     for(int i=0;i<mesh.vertexCount;++i){
         const float x=mesh.positions[i*3],y=mesh.positions[i*3+1],z=mesh.positions[i*3+2];
         const float nx=mesh.normals[i*3],ny=mesh.normals[i*3+1],nz=mesh.normals[i*3+2];
         glNormal3f(nx,ny,nz);
-        if(texture){const float ax=std::abs(nx),ay=std::abs(ny),az=std::abs(nz);if(ay>=ax&&ay>=az)glTexCoord2f(x/textureWorldScale,z/textureWorldScale);else if(ax>=az)glTexCoord2f(z/textureWorldScale,y/textureWorldScale);else glTexCoord2f(x/textureWorldScale,y/textureWorldScale);}
+        {const float ax=std::abs(nx),ay=std::abs(ny),az=std::abs(nz);if(ay>=ax&&ay>=az)glTexCoord2f(x/textureWorldScale,z/textureWorldScale);else if(ax>=az)glTexCoord2f(z/textureWorldScale,y/textureWorldScale);else glTexCoord2f(x/textureWorldScale,y/textureWorldScale);}
         glVertex3f(x,y,z);
     }
-    glEnd();if(texture)glDisable(GL_TEXTURE_2D);
+    glEnd();glDisable(GL_TEXTURE_2D);
 }
 
 void DesktopRenderer::drawTaperedSegment(const Vec3& start,const Vec3& end,float startRadius,float endRadius,const VisualColor& color,int sides){
