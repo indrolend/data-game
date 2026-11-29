@@ -80,15 +80,6 @@ inline const std::array<TreeFoliageClusterSpec,7>& treeFoliageClusters(){
     return clusters;
 }
 
-inline bool treeFoliageClusterOccludes(const Vec3& camera,const Vec3& player,const Vec3& clusterCenter,float radius){
-    const Vec3 sight=player-camera;
-    const float sightLengthSq=lengthSq(sight);
-    if(sightLengthSq<=0.0001f)return false;
-    const float along=clampf(dot3(clusterCenter-camera,sight)/sightLengthSq,0.0f,1.0f);
-    if(along<=0.02f||along>=0.98f)return false;
-    const Vec3 nearest=camera+sight*along;
-    return lengthSq(clusterCenter-nearest)<radius*radius;
-}
 struct TraversalPresentation { Vec3 color; bool debug = false; };
 inline constexpr TraversalPresentation traversalPresentationFor(RoomSetting setting,bool inspectorDebug){
     if(inspectorDebug)return {{0x78/255.0f,0xd5/255.0f,0xe1/255.0f},true};

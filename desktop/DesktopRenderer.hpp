@@ -112,7 +112,6 @@ private:
     mutable unsigned int sandTexture_ = 0;
     mutable unsigned int sterileTileTexture_ = 0;
     mutable unsigned int birdSpriteTexture_ = 0;
-    mutable unsigned int foliageTexture_ = 0;
     mutable std::vector<unsigned char> phoneDisplayPixels_;
     mutable unsigned long long phoneDisplayCacheKey_ = 0;
     mutable bool phoneDisplayCacheValid_ = false;

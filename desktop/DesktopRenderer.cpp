@@ -437,21 +437,6 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
         return true;
     };
     const auto materialRoot=root/"materials";
-    bool foliageLoaded=false;
-    {
-        constexpr int size=512;
-        std::ifstream input(materialRoot/"cc0-fir-foliage.rgba",std::ios::binary);
-        std::vector<unsigned char> pixels(std::istreambuf_iterator<char>(input),{});
-        if(pixels.size()==static_cast<std::size_t>(size*size*4)){
-            glGenTextures(1,&foliageTexture_);glBindTexture(GL_TEXTURE_2D,foliageTexture_);
-            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP);
-            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP);
-            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,size,size,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
-            foliageLoaded=true;
-        }
-    }
     const bool grassPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-grass.rgb",fieldGrassTexture_);
     const bool barkPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-bark.rgb",barkTexture_);
     const bool stonePhotoLoaded=loadPhotoMaterial(materialRoot/"photo-stone-runtime.rgb",stoneTexture_);
@@ -459,8 +444,17 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     const bool sandPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-sand.rgb",sandTexture_);
     const bool sterileTileLoaded=loadPhotoMaterial(materialRoot/"photo-sterile-tile.rgb",sterileTileTexture_);
     StaticModelData phone;
-    StaticModelData commonTree,twistedTree,deadTree,pineTree,cityWindowBay,cityWindowBaySmall,cityDoorBay,cityDoorWindowBay,cityCornice;
-    StaticModelData cityWallWindowBay,cityWallDoorBay,cityWallCorner,cityCrown;
+    const auto loadRequiredModel=[&](
+        unsigned int& list,const std::filesystem::path& path,
+        bool inheritColor=false){
+        StaticModelData model;
+        if(model.load(path.string()))
+            list=compileStaticModel(model,inheritColor);
+        if(list)return true;
+        std::fprintf(stderr,"REQUIRED_MODEL_FAILED path=%s\n",
+            path.string().c_str());
+        return false;
+    };
     const bool phoneLoaded=phone.load((root/"phone.dbmesh").string());
     enemyPoseSamples_.fill({});
     const bool humanLoaded=humanModel_.load((root/"human.dbhuman").string());
@@ -474,34 +468,21 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
         std::fprintf(stderr,"PHONE_MODEL_COMPILATION_FAILED\n");
         return false;
     }
-    commonTreeModelList_=commonTree.load((root/"environment"/"common-tree.dbmesh").string())?compileStaticModel(commonTree):0;
-    twistedTreeModelList_=twistedTree.load((root/"environment"/"twisted-tree.dbmesh").string())?compileStaticModel(twistedTree):0;
-    deadTreeModelList_=deadTree.load((root/"environment"/"dead-tree.dbmesh").string())?compileStaticModel(deadTree):0;
-    pineTreeModelList_=pineTree.load((root/"environment"/"pine-tree.dbmesh").string())?compileStaticModel(pineTree):0;
-    cityWindowBayModelList_=cityWindowBay.load((root/"environment"/"city"/"window-bay.dbmesh").string())?compileStaticModel(cityWindowBay):0;
-    cityWindowBaySmallModelList_=cityWindowBaySmall.load((root/"environment"/"city"/"window-bay-small.dbmesh").string())?compileStaticModel(cityWindowBaySmall):0;
-    cityDoorBayModelList_=cityDoorBay.load((root/"environment"/"city"/"door-bay.dbmesh").string())?compileStaticModel(cityDoorBay):0;
-    cityDoorWindowBayModelList_=cityDoorWindowBay.load((root/"environment"/"city"/"door-window-bay.dbmesh").string())?compileStaticModel(cityDoorWindowBay):0;
-    cityCorniceModelList_=cityCornice.load((root/"environment"/"city"/"cornice.dbmesh").string())?compileStaticModel(cityCornice,true):0;
-    cityWallWindowBayModelList_=cityWallWindowBay.load((root/"environment"/"city"/"wall-window-bay.dbmesh").string())?compileStaticModel(cityWallWindowBay):0;
-    cityWallDoorBayModelList_=cityWallDoorBay.load((root/"environment"/"city"/"wall-door-bay.dbmesh").string())?compileStaticModel(cityWallDoorBay):0;
-    cityWallCornerModelList_=cityWallCorner.load((root/"environment"/"city"/"wall-corner.dbmesh").string())?compileStaticModel(cityWallCorner):0;
-    cityCrownModelList_=cityCrown.load((root/"environment"/"city"/"crown.dbmesh").string())?compileStaticModel(cityCrown,true):0;
-    if(!commonTreeModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED commonTreeModelList_\n");return false;}
-    if(!twistedTreeModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED twistedTreeModelList_\n");return false;}
-    if(!deadTreeModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED deadTreeModelList_\n");return false;}
-    if(!pineTreeModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED pineTreeModelList_\n");return false;}
-    if(!cityWindowBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWindowBayModelList_\n");return false;}
-    if(!cityWindowBaySmallModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWindowBaySmallModelList_\n");return false;}
-    if(!cityDoorBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityDoorBayModelList_\n");return false;}
-    if(!cityDoorWindowBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityDoorWindowBayModelList_\n");return false;}
-    if(!cityCorniceModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityCorniceModelList_\n");return false;}
-    if(!cityWallWindowBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWallWindowBayModelList_\n");return false;}
-    if(!cityWallDoorBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWallDoorBayModelList_\n");return false;}
-    if(!cityWallCornerModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWallCornerModelList_\n");return false;}
-    if(!cityCrownModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityCrownModelList_\n");return false;}
+    if(!loadRequiredModel(commonTreeModelList_,root/"environment"/"common-tree.dbmesh"))return false;
+    if(!loadRequiredModel(twistedTreeModelList_,root/"environment"/"twisted-tree.dbmesh"))return false;
+    if(!loadRequiredModel(deadTreeModelList_,root/"environment"/"dead-tree.dbmesh"))return false;
+    if(!loadRequiredModel(pineTreeModelList_,root/"environment"/"pine-tree.dbmesh"))return false;
+    if(!loadRequiredModel(cityWindowBayModelList_,root/"environment"/"city"/"window-bay.dbmesh"))return false;
+    if(!loadRequiredModel(cityWindowBaySmallModelList_,root/"environment"/"city"/"window-bay-small.dbmesh"))return false;
+    if(!loadRequiredModel(cityDoorBayModelList_,root/"environment"/"city"/"door-bay.dbmesh"))return false;
+    if(!loadRequiredModel(cityDoorWindowBayModelList_,root/"environment"/"city"/"door-window-bay.dbmesh"))return false;
+    if(!loadRequiredModel(cityCorniceModelList_,root/"environment"/"city"/"cornice.dbmesh",true))return false;
+    if(!loadRequiredModel(cityWallWindowBayModelList_,root/"environment"/"city"/"wall-window-bay.dbmesh"))return false;
+    if(!loadRequiredModel(cityWallDoorBayModelList_,root/"environment"/"city"/"wall-door-bay.dbmesh"))return false;
+    if(!loadRequiredModel(cityWallCornerModelList_,root/"environment"/"city"/"wall-corner.dbmesh"))return false;
+    if(!loadRequiredModel(cityCrownModelList_,root/"environment"/"city"/"crown.dbmesh",true))return false;
     if(!grassPhotoLoaded){std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-grass.rgb\n");return false;}
-    std::printf("Models: phone=%s flower=prismatic human=%s trees=%s/%s/%s/%s cityModules=%s/%s/%s/%s/%s structural=%s/%s/%s/%s menuFont=%s/%s birds=%s foliage=%s photos=%s/%s/%s/%s/%s/%s\n","loaded","loaded",commonTreeModelList_?"common":"off",twistedTreeModelList_?"twisted":"off",deadTreeModelList_?"dead":"off",pineTreeModelList_?"pine":"off",cityWindowBayModelList_?"window":"off",cityWindowBaySmallModelList_?"small-window":"off",cityDoorBayModelList_?"door":"off",cityDoorWindowBayModelList_?"door-window":"off",cityCorniceModelList_?"cornice":"off",cityWallWindowBayModelList_?"wall-window":"off",cityWallDoorBayModelList_?"wall-door":"off",cityWallCornerModelList_?"corner":"off",cityCrownModelList_?"crown":"off",menuRegularLoaded?"regular":"bitmap",menuSemiboldLoaded?"semibold":"bitmap",birdSpriteLoaded?"v-atlas":"off",foliageLoaded?"cc0-fir":"fallback","grass",barkPhotoLoaded?"bark":"off",stonePhotoLoaded?"stone":"off",metalPhotoLoaded?"metal":"off",sandPhotoLoaded?"sand":"off",sterileTileLoaded?"sterile":"off");
+    std::printf("Models: phone=%s flower=prismatic human=%s trees=%s/%s/%s/%s cityModules=%s/%s/%s/%s/%s structural=%s/%s/%s/%s menuFont=%s/%s birds=%s photos=%s/%s/%s/%s/%s/%s\n","loaded","loaded","common","twisted","dead","pine","window","small-window","door","door-window","cornice","wall-window","wall-door","corner","crown",menuRegularLoaded?"regular":"bitmap",menuSemiboldLoaded?"semibold":"bitmap",birdSpriteLoaded?"v-atlas":"off","grass",barkPhotoLoaded?"bark":"off",stonePhotoLoaded?"stone":"off",metalPhotoLoaded?"metal":"off",sandPhotoLoaded?"sand":"off",sterileTileLoaded?"sterile":"off");
     return true;
 }
 
