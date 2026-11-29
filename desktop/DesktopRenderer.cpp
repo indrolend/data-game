@@ -1714,7 +1714,6 @@ void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_envi
     }
     doorwayView.clear();
     if(!state.camera.firstPerson&&state.player.alive){
-        drawPhonePaperBacking();
         if(phoneModelList_)drawStaticModel(phoneModelList_,framePhone_.position,framePhoneBodyScale_,framePhone_.orientation);
         else drawBox(framePhone_.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},framePhone_.orientation,0,0,0);
     }
@@ -2479,7 +2478,6 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
     framePhone_ = state.phoneTransform;
     framePhoneBodyScale_ = state.phoneVisual.bodyScale;
     framePhoneScreenScale_ = state.phoneVisual.screenScale;
-    framePaperPhone_ = paperPhone_ && phonePoseHz_ > 0 && !bypass;
     if (phonePoseHz_ == 0 || bypass) {
         phonePoseSample_.reset();
         return;
@@ -2492,7 +2490,7 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
     const bool cut = !phonePoseSample_ || phonePoseSample_->room != room ||
         state.frame < phonePoseSample_->frame || bucket < phonePoseSample_->bucket ||
         lengthSq(lastPhonePosition_ - state.player.pos) > 4.0f;
-    const bool landed = framePaperPhone_ && !cut && !lastPhoneGrounded_ && state.player.grounded;
+    const bool landed = paperPhone_ && !cut && !lastPhoneGrounded_ && state.player.grounded;
     if (cut) paperLandingTime_ = -1.0f;
     if (landed) paperLandingTime_ = state.time;
     if (cut || landed || phonePoseSample_->bucket != bucket ||
@@ -2502,7 +2500,7 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
             rotate(inverseHeading, framePhone_.position - state.player.pos),
             inverseHeading * framePhone_.orientation, framePhoneBodyScale_, framePhoneScreenScale_,
             dot3(framePhone_.screenCenter - framePhone_.position, framePhone_.screenNormal)};
-        if (framePaperPhone_) {
+        if (paperPhone_) {
             // Keep the screen attached to the same paper cutout through each beat.
             const auto& melee = state.meleeVisual;
             const float landingAge = state.time - paperLandingTime_;
@@ -2536,14 +2534,6 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
     framePhone_.screenCenter = framePhone_.position + framePhone_.screenNormal * sample.screenOffset;
     framePhoneBodyScale_ = sample.bodyScale;
     framePhoneScreenScale_ = sample.screenScale;
-}
-
-void DesktopRenderer::drawPhonePaperBacking() const {
-    if (!framePaperPhone_) return;
-    drawBox(framePhone_.position - framePhone_.screenNormal * (PHONE_BODY_DEPTH * framePhoneBodyScale_.z * 0.5f),
-        {(PHONE_BODY_WIDTH + 0.010f) * framePhoneBodyScale_.x,
-         (PHONE_BODY_HEIGHT + 0.010f) * framePhoneBodyScale_.y, 0.0015f},
-        framePhone_.orientation, 0.98f, 0.89f, 0.63f);
 }
 
 void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* codec) const {
@@ -2746,7 +2736,6 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     const GLboolean phoneDepthWasEnabled=developerPhoneOverlay?glIsEnabled(GL_DEPTH_TEST):GL_FALSE;
     if(developerPhoneOverlay)glDisable(GL_DEPTH_TEST);
     if (developerPhoneOverlay || state.phoneVisual.visible || state.upgradeMenu.active) {
-        drawPhonePaperBacking();
         const Vec3 phonePos=framePhone_.position;
         const auto& pv=state.phoneVisual;
         const Quat phoneOrientation=framePhone_.orientation;

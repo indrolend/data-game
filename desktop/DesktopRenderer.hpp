@@ -54,10 +54,8 @@ private:
         float screenOffset;
     };
     void preparePhonePose(const GameState& state, bool bypass) const;
-    void drawPhonePaperBacking() const;
     int phonePoseHz_ = 0;
     bool paperPhone_ = false;
-    mutable bool framePaperPhone_ = false;
     mutable bool lastPhoneGrounded_ = false;
     mutable float paperLandingTime_ = -1.0f;
     mutable std::optional<PhonePoseSample> phonePoseSample_;
