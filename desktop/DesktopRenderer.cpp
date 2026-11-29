@@ -1216,9 +1216,20 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
         const bool parryCue=target.attackTimer>0&&attackT>=0.22f&&attackT<=0.46f;const float cue=parryCue?(0.10f+0.05f*std::sin(time*28.0f)):0.0f;const float cueColor[4]={signalColor.r+(0.55f-signalColor.r)*cue,signalColor.g+(0.96f-signalColor.g)*cue,signalColor.b+(1.0f-signalColor.b)*cue,humanModel_.color[3]};
         gradedColor(cueColor[0],cueColor[1],cueColor[2],cueColor[3]);
     }
-    glBegin(GL_TRIANGLES);
     const float thinning=humanShellThinningAmount(
         target.armor,target.brute?4.0f:2.0f,target.slurpable);
+    if(shadow && thinning<=0.0f){
+        glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glVertexPointer(3,GL_FLOAT,0,vertices.data());
+        glDrawElements(GL_TRIANGLES,
+            static_cast<GLsizei>(humanModel_.indices.size()),
+            GL_UNSIGNED_INT,humanModel_.indices.data());
+        glPopClientAttrib();
+        glPopMatrix();
+        return;
+    }
+    glBegin(GL_TRIANGLES);
     const Vec3 critCenter=humanShellCritCenter();
     const float shellAbsorption=
         smoothStep01(clampf(thinning/0.44f,0.0f,1.0f))*0.075f;
