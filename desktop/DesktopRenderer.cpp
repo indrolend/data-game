@@ -286,12 +286,12 @@ bool usesFieldIsland(const GameState& state) {
         state.rallyLab || state.traversalLab || state.slopeLab);
 }
 
-float shadowReceiverHeight(const GameState& state,float worldX,float worldZ,float radius){
+float shadowReceiverHeight(const GameState& state,const faceted_rock::Mesh* rocks,float worldX,float worldZ,float radius){
     const float localZ=worldZ-std::floor((worldZ+ROOM_DEPTH*0.5f)/ROOM_DEPTH)*ROOM_DEPTH;
     float height=usesFieldIsland(state) ? world::GroundSurfaceY : 0.0f;
     for(int i=0;i<state.roomColliderCount;++i){const RoomCollider& c=state.roomColliders[i];if(worldX>c.minX-radius&&worldX<c.maxX+radius&&localZ>c.minZ-radius&&localZ<c.maxZ+radius)height=std::max(height,c.topY);}
     for(int i=0;i<state.slopeSupportCount;++i){const auto sample=sampleSlopeSupport(state.slopeSupports[i],worldX,localZ);if(sample.inside&&sample.classification!=SupportClassification::Steep)height=std::max(height,sample.height);}
-    for(int i=0;i<state.rockSupportCount;++i){const auto sample=faceted_rock::sampleSupportFootprint(state.rockSupports[i],worldX,localZ,radius);if(sample.inside)height=std::max(height,sample.height);}
+    for(int i=0;i<state.rockSupportCount;++i){const auto sample=faceted_rock::sampleMeshFootprint(rocks[i],worldX,localZ,radius,true);if(sample.inside)height=std::max(height,sample.height);}
     return height;
 }
 
@@ -2615,18 +2615,24 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     // A pause menu overlays the live world, so its frozen actors still own their
     // shadows. Only presentations that replace gameplay suppress world shadows.
     if(shadowQuality==render_contract::ShadowQuality::Cheap){
+    std::array<faceted_rock::Mesh,ROCK_SUPPORT_COUNT> shadowRocks;
+    for(int i=0;i<state.rockSupportCount;++i){
+        const auto& rock=state.rockSupports[i];
+        shadowRocks[i]=faceted_rock::makeMesh(
+            rock.prop,rock.roomSeed,rock.roomIndex,rock.propIndex);
+    }
     const bool island = usesFieldIsland(state);
     glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
-    if(!menuPresentation&&!state.camera.firstPerson&&state.player.alive)drawGroundShadow(framePhone_.position,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,state.player.pos.x,state.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
-    if(!menuPresentation&&state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive)drawGroundShadow(peer.player.pos,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,peer.player.pos.x,peer.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
+    if(!menuPresentation&&!state.camera.firstPerson&&state.player.alive)drawGroundShadow(framePhone_.position,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,shadowRocks.data(),state.player.pos.x,state.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
+    if(!menuPresentation&&state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive)drawGroundShadow(peer.player.pos,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,shadowRocks.data(),peer.player.pos.x,peer.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
     if(!menuPresentation){
     const float shadowTileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
     for(int offset=-1;offset<=1;++offset)for(const auto& target:state.targets)if(target.alive){
         if(target.slurpable&&(!target.soulVisual.visible||target.soulCubeAmount<=0.001f))continue;
         Vec3 position=target.pos;
-        position.z=shadowTileOrigin+static_cast<float>(offset)*ROOM_DEPTH+(position.z-std::floor((position.z+ROOM_DEPTH*0.5f)/ROOM_DEPTH)*ROOM_DEPTH);if(!actorVisible(position))continue;const float receiver=shadowReceiverHeight(state,position.x,position.z,0.14f);if(!target.slurpable){drawGroundShadow(position,0.30f*target.scale,0.22f*target.scale,1.1f*target.scale,0.13f,receiver,resolvedSun.direction,island,frameGroundFootprint_);drawGroundShadow(position,0.19f*target.scale,0.12f*target.scale,0.08f*target.scale,0.16f+target.visualReaction.commitment*0.05f,receiver,resolvedSun.direction,island,frameGroundFootprint_);}else drawGroundShadow(position,0.26f*target.scale,0.26f*target.scale,0.72f*target.scale,0.16f,receiver,resolvedSun.direction,island,frameGroundFootprint_);}
-    for(const auto& flower:state.flowers)if(flower.active){const Vec3 p{flower.pos.x,flower.pos.y,flower.pos.z+shadowTileOrigin};drawGroundShadow(p,0.27f,0.27f,0.72f,0.16f,shadowReceiverHeight(state,p.x,p.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);}
-    for(const auto& bullet:state.bullets)if(bullet.alive){const float radius=0.40f*(bullet.brute?1.7f:1.0f);drawGroundShadow(bullet.pos,radius,radius,radius*2.0f,0.14f,shadowReceiverHeight(state,bullet.pos.x,bullet.pos.z,0.10f),resolvedSun.direction,island,frameGroundFootprint_);}
+        position.z=shadowTileOrigin+static_cast<float>(offset)*ROOM_DEPTH+(position.z-std::floor((position.z+ROOM_DEPTH*0.5f)/ROOM_DEPTH)*ROOM_DEPTH);if(!actorVisible(position))continue;const float receiver=shadowReceiverHeight(state,shadowRocks.data(),position.x,position.z,0.14f);if(!target.slurpable){drawGroundShadow(position,0.30f*target.scale,0.22f*target.scale,1.1f*target.scale,0.13f,receiver,resolvedSun.direction,island,frameGroundFootprint_);drawGroundShadow(position,0.19f*target.scale,0.12f*target.scale,0.08f*target.scale,0.16f+target.visualReaction.commitment*0.05f,receiver,resolvedSun.direction,island,frameGroundFootprint_);}else drawGroundShadow(position,0.26f*target.scale,0.26f*target.scale,0.72f*target.scale,0.16f,receiver,resolvedSun.direction,island,frameGroundFootprint_);}
+    for(const auto& flower:state.flowers)if(flower.active){const Vec3 p{flower.pos.x,flower.pos.y,flower.pos.z+shadowTileOrigin};drawGroundShadow(p,0.27f,0.27f,0.72f,0.16f,shadowReceiverHeight(state,shadowRocks.data(),p.x,p.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);}
+    for(const auto& bullet:state.bullets)if(bullet.alive){const float radius=0.40f*(bullet.brute?1.7f:1.0f);drawGroundShadow(bullet.pos,radius,radius,radius*2.0f,0.14f,shadowReceiverHeight(state,shadowRocks.data(),bullet.pos.x,bullet.pos.z,0.10f),resolvedSun.direction,island,frameGroundFootprint_);}
     // Static room geometry already provides the receiving floor and its own
     // lighting. Projecting every collider (including room-scale walls) onto the
     // floor created large overlapping black sheets unrelated to visible casters.
