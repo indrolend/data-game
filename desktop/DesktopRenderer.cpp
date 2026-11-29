@@ -12,7 +12,6 @@
 #include "CityStreetGrammar.hpp"
 #include "RenderContracts.hpp"
 #include "MaterialResponse.hpp"
-#include "FieldGrassTexture.hpp"
 #include "FieldIsland.hpp"
 #include "CitySurfaceTexture.hpp"
 #include "FacetedRock.hpp"
@@ -488,7 +487,21 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     cityWallDoorBayModelList_=cityWallDoorBay.load((root/"environment"/"city"/"wall-door-bay.dbmesh").string())?compileStaticModel(cityWallDoorBay):0;
     cityWallCornerModelList_=cityWallCorner.load((root/"environment"/"city"/"wall-corner.dbmesh").string())?compileStaticModel(cityWallCorner):0;
     cityCrownModelList_=cityCrown.load((root/"environment"/"city"/"crown.dbmesh").string())?compileStaticModel(cityCrown,true):0;
-    std::printf("Models: phone=%s flower=prismatic human=%s trees=%s/%s/%s/%s cityModules=%s/%s/%s/%s/%s structural=%s/%s/%s/%s menuFont=%s/%s birds=%s foliage=%s photos=%s/%s/%s/%s/%s/%s\n","loaded","loaded",commonTreeModelList_?"common":"off",twistedTreeModelList_?"twisted":"off",deadTreeModelList_?"dead":"off",pineTreeModelList_?"pine":"off",cityWindowBayModelList_?"window":"off",cityWindowBaySmallModelList_?"small-window":"off",cityDoorBayModelList_?"door":"off",cityDoorWindowBayModelList_?"door-window":"off",cityCorniceModelList_?"cornice":"off",cityWallWindowBayModelList_?"wall-window":"off",cityWallDoorBayModelList_?"wall-door":"off",cityWallCornerModelList_?"corner":"off",cityCrownModelList_?"crown":"off",menuRegularLoaded?"regular":"bitmap",menuSemiboldLoaded?"semibold":"bitmap",birdSpriteLoaded?"v-atlas":"off",foliageLoaded?"cc0-fir":"fallback",grassPhotoLoaded?"grass":"procedural",barkPhotoLoaded?"bark":"off",stonePhotoLoaded?"stone":"off",metalPhotoLoaded?"metal":"off",sandPhotoLoaded?"sand":"off",sterileTileLoaded?"sterile":"off");
+    if(!commonTreeModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED commonTreeModelList_\n");return false;}
+    if(!twistedTreeModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED twistedTreeModelList_\n");return false;}
+    if(!deadTreeModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED deadTreeModelList_\n");return false;}
+    if(!pineTreeModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED pineTreeModelList_\n");return false;}
+    if(!cityWindowBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWindowBayModelList_\n");return false;}
+    if(!cityWindowBaySmallModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWindowBaySmallModelList_\n");return false;}
+    if(!cityDoorBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityDoorBayModelList_\n");return false;}
+    if(!cityDoorWindowBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityDoorWindowBayModelList_\n");return false;}
+    if(!cityCorniceModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityCorniceModelList_\n");return false;}
+    if(!cityWallWindowBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWallWindowBayModelList_\n");return false;}
+    if(!cityWallDoorBayModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWallDoorBayModelList_\n");return false;}
+    if(!cityWallCornerModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityWallCornerModelList_\n");return false;}
+    if(!cityCrownModelList_){std::fprintf(stderr,"REQUIRED_MODEL_FAILED cityCrownModelList_\n");return false;}
+    if(!grassPhotoLoaded){std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-grass.rgb\n");return false;}
+    std::printf("Models: phone=%s flower=prismatic human=%s trees=%s/%s/%s/%s cityModules=%s/%s/%s/%s/%s structural=%s/%s/%s/%s menuFont=%s/%s birds=%s foliage=%s photos=%s/%s/%s/%s/%s/%s\n","loaded","loaded",commonTreeModelList_?"common":"off",twistedTreeModelList_?"twisted":"off",deadTreeModelList_?"dead":"off",pineTreeModelList_?"pine":"off",cityWindowBayModelList_?"window":"off",cityWindowBaySmallModelList_?"small-window":"off",cityDoorBayModelList_?"door":"off",cityDoorWindowBayModelList_?"door-window":"off",cityCorniceModelList_?"cornice":"off",cityWallWindowBayModelList_?"wall-window":"off",cityWallDoorBayModelList_?"wall-door":"off",cityWallCornerModelList_?"corner":"off",cityCrownModelList_?"crown":"off",menuRegularLoaded?"regular":"bitmap",menuSemiboldLoaded?"semibold":"bitmap",birdSpriteLoaded?"v-atlas":"off",foliageLoaded?"cc0-fir":"fallback","grass",barkPhotoLoaded?"bark":"off",stonePhotoLoaded?"stone":"off",metalPhotoLoaded?"metal":"off",sandPhotoLoaded?"sand":"off",sterileTileLoaded?"sterile":"off");
     return true;
 }
 
@@ -1295,7 +1308,6 @@ void DesktopRenderer::drawSoulFlesh(const TargetState& target,const Vec3& center
 }
 
 void DesktopRenderer::drawFieldGrass(float halfWidth, float minZ, float maxZ, float y, bool worldAligned) const {
-    if(!fieldGrassTexture_){const auto pixels=field_grass_texture::pixels();glGenTextures(1,&fieldGrassTexture_);glBindTexture(GL_TEXTURE_2D,fieldGrassTexture_);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,field_grass_texture::Size,field_grass_texture::Size,0,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());}
     const auto material=semanticMaterial(SemanticSurface::FieldGround,VisualIdentity::FieldGround);
     const ScopedMaterial applied(material);
     const float scale=material.textureWorldScale;
@@ -1389,31 +1401,8 @@ void DesktopRenderer::drawBirdFlocks(const GameState& state,int tileIndex,room_e
     glDisable(GL_BLEND);glDisable(GL_ALPHA_TEST);glDisable(GL_TEXTURE_2D);glEnable(GL_LIGHTING);
 }
 
-void DesktopRenderer::drawFoliageCards(const Vec3& center,const Vec3& size,float yaw,const VisualColor& tint,unsigned int seed) const{
-    if(!foliageTexture_){drawFacetedCanopy(center,size,yaw,tint,seed);return;}
-    // The fixed-function alpha test cannot classify both card coverage
-    // and light visibility. Keep cutouts in color and caster depth.
-    if(shadowReceiverPass_)return;
-    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,foliageTexture_);
-    glEnable(GL_ALPHA_TEST);glAlphaFunc(GL_GREATER,0.30f);
-    glDisable(GL_CULL_FACE);glColor3f(tint.r,tint.g,tint.b);
-    for(int plane=0;plane<3;++plane){
-        const float angle=yaw+static_cast<float>(plane)*PI/3.0f;
-        const Vec3 right{std::cos(angle)*size.x*0.5f,0,std::sin(angle)*size.z*0.5f};
-        const Vec3 down{0,size.y*0.5f,0};
-        const float uFlip=room_environment::unit(seed+static_cast<unsigned int>(plane)*17u)>0.5f?1.0f:0.0f;
-        glBegin(GL_QUADS);glNormal3f(-std::sin(angle),0,std::cos(angle));
-        glTexCoord2f(uFlip,1);glVertex3f(center.x-right.x-down.x,center.y-down.y,center.z-right.z-down.z);
-        glTexCoord2f(1.0f-uFlip,1);glVertex3f(center.x+right.x-down.x,center.y-down.y,center.z+right.z-down.z);
-        glTexCoord2f(1.0f-uFlip,0);glVertex3f(center.x+right.x+down.x,center.y+down.y,center.z+right.z+down.z);
-        glTexCoord2f(uFlip,0);glVertex3f(center.x-right.x+down.x,center.y+down.y,center.z-right.z+down.z);glEnd();
-    }
-    glEnable(GL_CULL_FACE);glDisable(GL_ALPHA_TEST);glDisable(GL_TEXTURE_2D);
-}
-
 void DesktopRenderer::drawFieldBackdrop(const GameState& state,int tileIndex) const{
     if(shadowGeometryPass_)return;
-    if(!commonTreeModelList_||!twistedTreeModelList_||!deadTreeModelList_||!pineTreeModelList_)return;
     const float z0=static_cast<float>(tileIndex)*ROOM_DEPTH;
     const unsigned int key=room_environment::roomKey(state.roomSeed,state.roomIndex)^static_cast<unsigned int>((tileIndex+5)*0x9e3779b9u);
     struct Dressing { float x,z,height,yaw; unsigned int list; float widthCorrection; unsigned char family; };
@@ -1582,21 +1571,6 @@ void DesktopRenderer::drawTaperedSegment(const Vec3& start,const Vec3& end,float
         glNormal3f(-up.x,-up.y,-up.z);glVertex3f(start.x,start.y,start.z);glVertex3f(b1.x,b1.y,b1.z);glVertex3f(b0.x,b0.y,b0.z);
         glNormal3f(up.x,up.y,up.z);glVertex3f(end.x,end.y,end.z);glVertex3f(t0.x,t0.y,t0.z);glVertex3f(t1.x,t1.y,t1.z);
     }
-    glEnd();
-}
-
-void DesktopRenderer::drawFacetedCanopy(const Vec3& center,const Vec3& size,float yaw,const VisualColor& color,unsigned int seed){
-    constexpr int sides=8;const float phase=yaw+static_cast<float>(seed&7u)*0.071f;
-    const auto point=[&](int ring,int side){
-        const float angle=phase+2.0f*PI*static_cast<float>(side)/sides;
-        const float irregular=0.88f+0.12f*room_environment::unit(seed+static_cast<unsigned int>(ring*19+side*7));
-        const float ringRadius=ring==0?0.40f:(ring==1?0.52f:0.35f),ringY=ring==0?-0.22f:(ring==1?0.08f:0.30f);
-        return center+Vec3{std::cos(angle)*size.x*ringRadius*irregular,size.y*ringY,std::sin(angle)*size.z*ringRadius*irregular};
-    };
-    const Vec3 bottom=center-Vec3{0,size.y*0.42f,0},top=center+Vec3{0,size.y*0.48f,0};
-    gradedColor(color.r,color.g,color.b);glBegin(GL_TRIANGLES);
-    const auto emit=[&](const Vec3& a,const Vec3& b,const Vec3& c){const Vec3 n=triangle_geometry::faceNormalOrZero(a,b,c);glNormal3f(n.x,n.y,n.z);glVertex3f(a.x,a.y,a.z);glVertex3f(b.x,b.y,b.z);glVertex3f(c.x,c.y,c.z);};
-    for(int side=0;side<sides;++side){const int next=(side+1)%sides;const Vec3 a=point(0,side),b=point(0,next),c=point(1,side),d=point(1,next),e=point(2,side),f=point(2,next);emit(bottom,b,a);emit(a,b,d);emit(a,d,c);emit(c,d,f);emit(c,f,e);emit(e,f,top);}
     glEnd();
 }
 
@@ -1941,7 +1915,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
             // but not the building-scale shadow silhouette. Shadow passes use
             // the gameplay-aligned structural mass and avoid submitting tens
             // of thousands of invisible facade vertices two extra times.
-            const bool authoredFacade=!shadowGeometryPass_&&state.localSettings.graphicsPreset>0&&(i%authoredCadence)==0&&cityWindowBayModelList_&&cityWindowBaySmallModelList_&&cityDoorBayModelList_&&cityDoorWindowBayModelList_&&cityCorniceModelList_&&cityWallWindowBayModelList_&&cityWallDoorBayModelList_;
+            const bool authoredFacade=!shadowGeometryPass_&&state.localSettings.graphicsPreset>0&&(i%authoredCadence)==0;
             const Quat facadeOrientation=quaternionFromEulerXYZ(0.0f,inward>0.0f?-PI*0.5f:PI*0.5f,0.0f);
             const auto atmosphereInputs=render_contract::effectiveAtmosphereInputs(lightingControl_,{state.time,state.roomIndex,state.vacuum.power*0.62f});
             const float nightPresence=0.34f+(1.0f-render_contract::celestialDaylight(atmosphereInputs.time))*0.66f;
@@ -1999,7 +1973,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                     }
                     if(entrance)drawBox({faceX+inward*0.07f,c.bottomY+0.045f,z},{0.18f,0.09f,openingW*1.35f},0,0,0,0.18f,0.18f,0.17f);
                 }
-                if(authoredStory&&state.localSettings.graphicsPreset>=2&&cityWallCornerModelList_){
+                if(authoredStory&&state.localSettings.graphicsPreset>=2){
                     // A real L-shaped termination from the source kit gives
                     // the facade thickness at both ends instead of ending a
                     // detailed wall against a decorative rectangular pier.
@@ -2008,7 +1982,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                 }
             }
             drawBox({c.center.x,c.topY+facade.crownHeight*0.5f,z0+c.center.z},{c.width*1.035f,facade.crownHeight,c.depth*1.035f},0,0,0,frame.r*1.08f,frame.g*1.06f,frame.b*1.02f);
-            if(authoredFacade&&cityCrownModelList_){
+            if(authoredFacade){
                 for(int bay=0;bay<facade.bays;++bay){
                     const float z=city_facade::bayCenter(facade,bay,facadeZ);
                     drawStaticModel(cityCrownModelList_,{faceX+inward*0.035f,c.topY,z},{facade.bayWidth*0.25f,facade.crownHeight,0.18f},facadeOrientation);
@@ -2044,7 +2018,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
             int partIndex=0;for(const auto& part:house_geometry::parts(prop,z0)){const float variation=0.92f+0.045f*static_cast<float>((partIndex++ + prop.variant)%3);const VisualColor color=part.surface==0?VisualColor{0.40f*variation,0.47f*variation,0.50f*variation}:(part.surface==3?VisualColor{0.035f,0.045f,0.048f}:VisualColor{(part.surface==1?0.30f:0.26f)*variation,(part.surface==1?0.37f:0.32f)*variation,(part.surface==1?0.41f:0.36f)*variation});if(part.surface==0)drawTexturedBox(plan.setting==room_environment::RoomSetting::City?metalTexture_:stoneTexture_,part.center,part.size,0,part.yaw,0,color,1.35f,std::fmod((prop.variant+partIndex)*0.173f,1.0f));else drawBox(part.center,part.size,0,part.yaw,0,color.r,color.g,color.b);}
             const Vec3 front{std::sin(prop.yaw),0,std::cos(prop.yaw)},right{std::cos(prop.yaw),0,-std::sin(prop.yaw)};
             const Vec3 face=p+front*(prop.size.z*0.505f);
-            const bool authoredCityLandmark=plan.setting==room_environment::RoomSetting::City&&prop.role==room_environment::EnvironmentRole::Landmark&&state.localSettings.graphicsPreset>0&&cityWindowBaySmallModelList_&&cityDoorBayModelList_;
+            const bool authoredCityLandmark=plan.setting==room_environment::RoomSetting::City&&prop.role==room_environment::EnvironmentRole::Landmark&&state.localSettings.graphicsPreset>0;
             drawBox({p.x,0.028f,p.z},{prop.size.x*0.88f,0.055f,prop.size.z*0.88f},0,prop.yaw,0,0.07f,0.10f,0.10f);
             drawBox(p+Vec3{0,prop.size.y*0.79f,0},{prop.size.x*1.06f,0.075f,prop.size.z*1.06f},0,prop.yaw,0,0.18f,0.22f,0.23f);
             for(float side:{-1.0f,1.0f}){
@@ -2067,7 +2041,6 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
             const auto authoredVariant=tree_geometry::authoredVariant(prop,treeSeed);
             const unsigned int authoredTree=treeProfile.archetype==tree_geometry::Archetype::Broad?commonTreeModelList_:
                 (treeProfile.archetype==tree_geometry::Archetype::WindShaped?twistedTreeModelList_:pineTreeModelList_);
-            if(authoredTree){
                 const float widthCorrection=treeProfile.archetype==tree_geometry::Archetype::Broad?0.94f:
                     (treeProfile.archetype==tree_geometry::Archetype::WindShaped?0.82f:0.77f);
                 // The converted models are one unit tall and grounded at Y=0.
@@ -2088,46 +2061,6 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                     const Vec3 rootEnd=p+Vec3{std::cos(angle)*rootRadius*3.2f*authoredVariant.rootSpread,0.018f,std::sin(angle)*rootRadius*3.2f*authoredVariant.rootSpread};
                     drawTaperedSegment(p+Vec3{0,rootRadius*0.30f,0},rootEnd,rootRadius*0.42f,0.018f,bark,6);
                 }
-            }else{
-            const VisualColor bark=treeProfile.archetype==tree_geometry::Archetype::Broad?VisualColor{0.30f,0.235f,0.16f}:VisualColor{0.34f,0.27f,0.19f};
-            const float trunkHeight=prop.size.y*treeProfile.trunkHeight,baseRadius=std::max(prop.size.x,prop.size.z)*treeProfile.baseRadius;
-            const Vec3 lean{prop.size.x*treeProfile.leanX,0,prop.size.z*treeProfile.leanZ};
-            const Vec3 trunkBase=p+Vec3{0,0.015f,0},trunkMid=p+Vec3{-prop.size.x*0.025f,trunkHeight*0.56f,prop.size.z*0.018f}+lean*0.38f,trunkTop=p+Vec3{0,trunkHeight,0}+lean;
-            drawTaperedSegment(trunkBase,trunkMid,baseRadius,baseRadius*0.66f,bark,9);
-            drawTaperedSegment(trunkMid,trunkTop,baseRadius*0.68f,baseRadius*0.34f,{0.38f,0.30f,0.21f},8);
-            const int rootCount=treeProfile.archetype==tree_geometry::Archetype::Broad?7:5;
-            for(int root=0;root<rootCount;++root){const float angle=prop.yaw+static_cast<float>(root)*PI*2.0f/static_cast<float>(rootCount)+room_environment::unit(treeSeed+root)*0.28f;const float rootReach=baseRadius*(treeProfile.archetype==tree_geometry::Archetype::Broad?4.2f:3.2f);const Vec3 rootEnd=p+Vec3{std::cos(angle)*rootReach,0.025f,std::sin(angle)*rootReach};drawTaperedSegment(p+Vec3{0,baseRadius*0.34f,0},rootEnd,baseRadius*0.38f,0.025f,bark,6);}
-            for(int branch=0;branch<treeProfile.branchCount;++branch){
-                float angle=prop.yaw+static_cast<float>(branch)*PI*2.0f/static_cast<float>(treeProfile.branchCount)+room_environment::unit(treeSeed+31u+branch)*0.46f;
-                if(treeProfile.archetype==tree_geometry::Archetype::WindShaped)angle=prop.yaw+(branch&1?0.42f:-0.34f);
-                const float branchY=trunkHeight*(0.48f+branch*0.055f),reach=prop.size.x*(0.25f+0.035f*static_cast<float>(branch%3));
-                const Vec3 branchStart=p+Vec3{0,branchY,0}+lean*(branchY/trunkHeight);
-                const Vec3 branchEnd=branchStart+Vec3{std::cos(angle)*reach,prop.size.y*(0.09f+0.018f*(branch&1)),std::sin(angle)*reach};
-                drawTaperedSegment(branchStart,branchEnd,baseRadius*0.34f,baseRadius*0.085f,{0.36f,0.29f,0.20f},7);
-            }
-            bool activeClimb=false;
-            // Camera occlusion fading belongs to the visible pass.
-            if(!shadowGeometryPass_&&state.player.treeClimbing&&tileIndex==state.topology.currentTileIndex&&state.player.treeCollider>=0&&state.player.treeCollider<state.roomColliderCount){
-                const RoomCollider& climbTree=state.roomColliders[state.player.treeCollider];
-                activeClimb=climbTree.kind==RoomColliderKind::TreeTrunk&&std::abs(climbTree.center.x-prop.center.x)<0.05f&&std::abs(climbTree.center.z-prop.center.z)<0.05f;
-            }
-            int crownIndex=0;for(const auto& part:tree_geometry::crownParts(prop,z0)){
-                const float normalizedHeight=(part.center.y-p.y)/std::max(0.001f,prop.size.y);
-                Vec3 crownCenter=part.center+lean*std::min(1.0f,normalizedHeight);
-                if(treeProfile.archetype==tree_geometry::Archetype::WindShaped)crownCenter+=Vec3{prop.size.x*0.10f*(0.45f+crownIndex*0.08f),0,-prop.size.z*0.035f};
-                const Vec3 crownSize{part.size.x*treeProfile.crownWidth,part.size.y*treeProfile.crownHeight,part.size.z*treeProfile.crownWidth};
-                const float radius=std::max(crownSize.x,crownSize.z)*0.58f;
-                const bool occluding=activeClimb&&room_environment::treeFoliageClusterOccludes(state.camera.pos,state.player.pos,crownCenter,radius);
-                if(occluding){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);}
-                const float variation=0.88f+0.045f*static_cast<float>((crownIndex+prop.variant)%4);
-                // The CC0 atlas already carries natural hue and value.  Tint
-                // only supplies family/season drift; multiplying it by the
-                // old synthetic foliage color crushed the cards to black.
-                const VisualColor foliage=treeProfile.archetype==tree_geometry::Archetype::Sentinel?VisualColor{0.72f*variation,0.86f*variation,0.74f*variation}:(treeProfile.archetype==tree_geometry::Archetype::Broad?VisualColor{0.82f*variation,0.92f*variation,0.72f*variation}:VisualColor{0.88f*variation,0.88f*variation,0.66f*variation});
-                drawFoliageCards(crownCenter,crownSize,part.yaw,foliage,treeSeed+static_cast<unsigned int>(crownIndex++)*53u);
-                if(occluding){glDepthMask(GL_TRUE);glDisable(GL_BLEND);}
-            }
-            }
         }
         else if(prop.primitive==EnvironmentPrimitive::LawnFragment){const ScopedMaterial material(semanticMaterial(SemanticSurface::FieldLawn));drawTexturedBox(fieldGrassTexture_,p,prop.size,0,prop.yaw,0,field_material_family::GroundTint,field_material_family::GroundTextureWorldScale,std::fmod(prop.variant*0.219f,1.0f));}
         else if(prop.primitive==EnvironmentPrimitive::Ruin){int ruinIndex=0;for(const auto& part:ruin_geometry::parts(prop,z0)){const float phase=std::fmod((prop.variant+ruinIndex)*0.137f,1.0f);const float weather=0.88f+0.055f*static_cast<float>((ruinIndex++ + prop.variant)%3);const VisualColor color=part.surface==0?VisualColor{0.84f*weather,0.82f*weather,0.72f*weather}:VisualColor{0.70f*weather,0.70f*weather,0.66f*weather};drawTexturedBox(stoneTexture_,part.center,part.size,0,0,0,color,1.25f,phase);if(part.size.y>0.42f)drawBox({part.center.x,part.center.y-part.size.y*0.39f,part.center.z-part.size.z*0.505f},{part.size.x*0.74f,0.045f,0.024f},0,0,0,0.20f,0.27f,0.20f);}}

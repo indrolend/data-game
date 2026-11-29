@@ -66,7 +66,6 @@ private:
     static void drawFacetedRock(const room_environment::EnvironmentPropSpec& prop, int roomSeed, int roomIndex, int propIndex, float zOffset, const VisualColor& color, unsigned int texture=0, float textureWorldScale=1.0f);
     static void drawSlopeWedge(const SlopeSupport& slope, float zOffset, const VisualColor& color);
     static void drawTaperedSegment(const Vec3& start,const Vec3& end,float startRadius,float endRadius,const VisualColor& color,int sides=8);
-    static void drawFacetedCanopy(const Vec3& center,const Vec3& size,float yaw,const VisualColor& color,unsigned int seed);
     TvGifWall tvGifWall_;
     mutable int width_ = 1280;
     mutable int height_ = 720;
@@ -162,7 +161,6 @@ private:
     void drawCityGround(int tileIndex, bool finite) const;
     static void drawTexturedBox(unsigned int texture,const Vec3& position,const Vec3& scale,float pitch,float yaw,float roll,const VisualColor& tint,float textureWorldScale,float texturePhase=0.0f);
     void drawBirdFlocks(const GameState& state, int tileIndex, room_environment::RoomSetting setting) const;
-    void drawFoliageCards(const Vec3& center,const Vec3& size,float yaw,const VisualColor& tint,unsigned int seed) const;
     void drawFieldBackdrop(const GameState& state,int tileIndex) const;
     void drawCityStreet(const GameState& state,int tileIndex,room_environment::RoomForm form,bool finite) const;
     static Vec3 applyCamera(const GameState& state, float aspect);
