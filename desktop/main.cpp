@@ -1600,9 +1600,11 @@ int runCombatRenderStress(GLFWwindow* window,HostState& host){
     return 0;
 }
 
-int runCombatCrowdStress(GLFWwindow* window,HostState& host){
+int runCombatCrowdStress(GLFWwindow* window,HostState& host,bool enemyPoseTrace){
     constexpr int waves=5,crowd=6;
     host.game.reset();GameState& initial=host.game.hostMutableState();
+    std::array<SoulRecord,crowd> fixtureSouls{};
+    for(int i=0;i<crowd;++i)fixtureSouls[i]=initial.targets[i].soul;
     for(auto& target:initial.targets)target=TargetState{};
     for(auto& request:initial.respawnQueue)request=HumanRespawnRequest{};
     initial.cinematic=CinematicState{};initial.localSettings.particles=true;initial.localSettings.shadows=true;initial.localSettings.musicMuted=true;initial.localSettings.sfxMuted=true;initial.runRules.crowdedRoomStacks=1;
@@ -1616,13 +1618,20 @@ int runCombatCrowdStress(GLFWwindow* window,HostState& host){
         const auto audioBegin=std::chrono::steady_clock::now();host.audio.update(host.game.state());const auto audioEnd=std::chrono::steady_clock::now();audioSamples.push_back(std::chrono::duration<double,std::milli>(audioEnd-audioBegin).count());
         const auto begin=std::chrono::steady_clock::now();host.renderer.draw(host.game.state());glFinish();const auto end=std::chrono::steady_clock::now();
         samples.push_back(std::chrono::duration<double,std::milli>(end-begin).count());glfwSwapBuffers(window);glfwPollEvents();
+        if(enemyPoseTrace){
+            const auto& pose=host.renderer.lastEnemyPoseObservation();
+            std::printf("ENEMY_POSE frame=%d evaluations=%d vertices=%zu skin_ms=%.6f complete_ms=%.6f shadow=%s digest=%s\n",
+                host.game.state().frame,pose.evaluations,pose.vertices,pose.skinMilliseconds,samples.back(),
+                shadowQualityName(host.renderer.lastShadowObservation().effective),
+                dbnet::authoritativeStateDigestHex(host.game.state()).c_str());
+        }
         int particles=0,fragments=0,souls=0;for(const auto& particle:host.game.state().particles)if(particle.life>0){++particles;if(particle.material==ParticleMaterial::Environment)++fragments;}for(const auto& target:host.game.state().targets)if(target.alive&&target.slurpable&&target.soulCubeAmount>0.001f)++souls;
         if(particles>peakParticles)peakLoadState=std::make_unique<GameState>(host.game.state());peakParticles=std::max(peakParticles,particles);peakFragments=std::max(peakFragments,fragments);peakSouls=std::max(peakSouls,souls);
     };
     for(int wave=0;wave<waves;++wave){
         GameState& state=host.game.hostMutableState();state.player.battery=100;state.player.pos={0,0.08f,0};state.player.vel={};state.player.jumpVel=0;state.player.grounded=true;state.player.grabbedByTarget=-1;state.camera.yaw=0;state.camera.pitch=0;
         int prepared=0;for(auto& target:state.targets)if(gameplay::isActiveHuman(target)&&prepared<crowd){target.health=1;target.armor=0.10f;target.attackCooldown=999;target.pos={-0.65f+0.26f*prepared,0.08f,-0.78f-0.06f*(prepared%2)};target.walkTarget=target.pos;target.vel={};++prepared;}
-        for(int i=prepared;i<crowd;++i){TargetState& target=state.targets[i];target=TargetState{};target.alive=true;target.health=1;target.armor=0.10f;target.attackCooldown=999;target.pos={-0.65f+0.26f*i,0.08f,-0.78f-0.06f*(i%2)};target.walkTarget=target.pos;}prepared=crowd;
+        for(int i=prepared;i<crowd;++i){TargetState& target=state.targets[i];target=TargetState{};if(wave==0)target.soul=fixtureSouls[i];target.alive=true;target.health=1;target.armor=0.10f;target.attackCooldown=999;target.pos={-0.65f+0.26f*i,0.08f,-0.78f-0.06f*(i%2)};target.walkTarget=target.pos;}prepared=crowd;
         const int soulsBefore=state.player.souls;std::vector<double> samples;
         int attackFrames=0;while(activeHumanCount(host.game.state())>0&&attackFrames<240){const bool attack=attackFrames%32==0;step(false,attack,0,samples);++attackFrames;GameState& mutableState=host.game.hostMutableState();int index=0;for(auto& target:mutableState.targets)if(gameplay::isActiveHuman(target)){target.pos={-0.65f+0.26f*(index%crowd),0.08f,-0.78f-0.06f*(index%2)};target.walkTarget=target.pos;target.attackCooldown=999;++index;}}
         if(activeHumanCount(host.game.state())>0){std::fprintf(stderr,"COMBAT_CROWD_STRESS_FAIL wave=%d phase=exposure humans=%d\n",wave+1,activeHumanCount(host.game.state()));return 1;}
@@ -1679,6 +1688,10 @@ void printUsage() {
     std::printf("  --smoke-test         Run the desktop smoke test and exit.\n");
     std::printf("  --combat-render-stress  Measure ten repeated kill/capture/respawn cycles.\n");
     std::printf("  --combat-crowd-stress   Measure repeated six-enemy overlapping combat waves.\n");
+    std::printf("  --enemy-pose-hz N     Hold native enemy skeletal poses at N Hz (0: full rate).\n");
+    std::printf("  --phone-pose-hz N     Hold local phone body poses at N Hz (0: full rate).\n");
+    std::printf("  --paper-phone        Use a paper-cutout phone with stepped squash and stretch.\n");
+    std::printf("  --enemy-pose-trace    Record pose work and digests during capture or crowd stress.\n");
     std::printf("  --capture-soul-lifecycle DIR  Capture two annotated soul lifecycle cycles.\n");
     std::printf("  --capture-enemy-motion DIR  Capture a close native enemy motion reel.\n");
     std::printf("  --save-roundtrip-test  Verify persistent save write and reload.\n");
@@ -1832,7 +1845,7 @@ int argInt(int argc,char** argv,const char* expected,int fallback=0){const char*
 float argFloat(int argc,char** argv,const char* expected,float fallback){const char* value=argValue(argc,argv,expected);if(!value)return fallback;try{return std::stof(value);}catch(...){return fallback;}}
 bool captureFramebuffer(const std::filesystem::path& path,int width,int height,std::uint64_t* fileHash=nullptr){std::error_code directoryError;if(path.has_parent_path())std::filesystem::create_directories(path.parent_path(),directoryError);if(directoryError)return false;std::vector<unsigned char> pixels(static_cast<std::size_t>(width)*height*3u);glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());std::ofstream out(path,std::ios::binary);if(!out)return false;const std::string header="P6\n"+std::to_string(width)+" "+std::to_string(height)+"\n255\n";out.write(header.data(),static_cast<std::streamsize>(header.size()));std::uint64_t hash=lighting_evidence::fnv1a(lighting_evidence::Fnv1aOffset,header.data(),header.size());for(int y=height-1;y>=0;--y){const char* row=reinterpret_cast<const char*>(pixels.data()+static_cast<std::size_t>(y)*width*3u);out.write(row,static_cast<std::streamsize>(width*3));hash=lighting_evidence::fnv1a(hash,row,static_cast<std::size_t>(width)*3u);}if(fileHash)*fileHash=hash;return static_cast<bool>(out);}
 
-bool captureLiveFramebuffer(const GameState& state,int width,int height,std::filesystem::path& imagePath){
+bool captureLiveFramebuffer(const GameState& state,const DesktopRenderer::ShadowObservation& shadow,int width,int height,std::filesystem::path& imagePath){
     const auto milliseconds=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     const auto plan=room_environment::roomPlan(state.roomSeed,state.roomIndex);
     const std::filesystem::path directory=std::filesystem::path(DB_DEVELOPMENT_ARTIFACT_ROOT)/"runtime-captures";
@@ -1854,6 +1867,19 @@ bool captureLiveFramebuffer(const GameState& state,int width,int height,std::fil
         <<"camera_target="<<state.camera.lookTarget.x<<','<<state.camera.lookTarget.y<<','<<state.camera.lookTarget.z<<'\n'
         <<"graphics_preset="<<state.localSettings.graphicsPreset<<'\n'
         <<"shadows="<<(state.localSettings.shadows?1:0)<<'\n'
+        <<"shadow_requested="<<shadowQualityName(shadow.requested)<<'\n'
+        <<"shadow_effective="<<shadowQualityName(shadow.effective)<<'\n'
+        <<"shadow_mapped_ready="<<shadow.mappedReady<<'\n'
+        <<"shadow_source="<<(shadow.localFixture?"ceiling-fixture":(shadow.directional?"directional":"none"))<<'\n'
+        <<"shadow_source_index="<<shadow.sourceIndex<<'\n'
+        <<"shadow_resolution="<<shadow.resolution<<'\n'
+        <<"shadow_coverage="<<shadow.coverage<<'\n'
+        <<"shadow_bias="<<shadow.biasFactor<<','<<shadow.biasUnits<<'\n'
+        <<"shadow_projection_hash="<<shadow.projectionHash<<'\n'
+        <<"camera_fov="<<state.camera.verticalFovDegrees<<'\n'
+        <<"camera_first_person="<<state.camera.firstPerson<<'\n'
+        <<"framebuffer_size="<<width<<','<<height<<'\n'
+        <<"simulation_time="<<state.time<<'\n'
         <<"started="<<(state.started?1:0)<<'\n'<<"paused="<<(state.uiPaused?1:0)<<'\n'
         <<"attract_mode="<<(state.attractMode?1:0)<<'\n';
     return static_cast<bool>(metadata);
@@ -1863,7 +1889,7 @@ int runEnemyMotionReel(GLFWwindow* window,HostState& host,const std::filesystem:
     std::error_code error;std::filesystem::create_directories(outputDirectory,error);if(error)return 1;
     std::ofstream timeline(outputDirectory/"timeline.csv",std::ios::trunc);if(!timeline)return 1;
     timeline<<"frame,time,phase,variant,locomotion,search,commitment,disruption,vacuum,file\n";
-    host.game.restart();GameState base=host.game.state();for(auto& target:base.targets)target=TargetState{};
+    host.game.restart();GameState base=host.game.state();const auto soul=base.targets[0].soul;for(auto& target:base.targets)target=TargetState{};base.targets[0].soul=soul;
     base.cinematic=CinematicState{};base.started=true;base.uiPaused=false;base.attractMode=false;base.localSettings.fpsCounter=false;base.localSettings.particles=false;base.localSettings.shadows=true;
     base.player.pos={0,0.08f,2.0f};base.phoneTransform.position={8,-8,8};TargetState& subject=base.targets[0];subject.alive=true;subject.visibility=1.0f;subject.scale=1.36f;subject.pos={0,0,-1.65f};subject.visualYaw=0.0f;subject.attackDirection={0,0,1};subject.armor=2.0f;
     base.camera.pos={2.65f,1.32f,1.05f};base.camera.lookTarget={0,0.82f,-1.65f};base.camera.forward=normalized(base.camera.lookTarget-base.camera.pos);base.camera.verticalFovDegrees=35.0f;base.camera.firstPerson=false;
@@ -2564,6 +2590,12 @@ int main(int argc, char** argv) {
     const bool captureCinematic=captureCinematicDir!=nullptr;
     if(captureCinematic)captureDemoDir=captureCinematicDir;
     const bool captureDemo=captureDemoDir!=nullptr;
+    const int enemyPoseHz=argInt(argc,argv,"--enemy-pose-hz",0);
+    const bool paperPhone=hasArg(argc,argv,"--paper-phone");
+    const int phonePoseHz=argInt(argc,argv,"--phone-pose-hz",paperPhone?15:0);
+    const bool enemyPoseTrace=hasArg(argc,argv,"--enemy-pose-trace");
+    if(enemyPoseHz<0||enemyPoseHz>60){std::fprintf(stderr,"Enemy pose cadence must be between 0 and 60 Hz.\n");return 2;}
+    if(phonePoseHz<0||phonePoseHz>60){std::fprintf(stderr,"Phone pose cadence must be between 0 and 60 Hz.\n");return 2;}
     const bool captureHideHud=hasArg(argc,argv,"--capture-hide-hud");
     const char* perfTracePath=argValue(argc,argv,"--perf-trace");
     const char* evidenceScenario=argValue(argc,argv,"--evidence-scenario");
@@ -2874,7 +2906,9 @@ int main(int argc, char** argv) {
         if(captureCinematic)fixture.cinematic.introActive=false;
         for(auto& target:fixture.targets)target.alive=false;
         auto& target=fixture.targets[0];
+        const auto soul=target.soul;
         target=TargetState{};
+        target.soul=soul;
         target.alive=true;
         target.pos=fixture.player.pos+Vec3{0.15f,0.0f,captureCinematic?-2.65f:-1.60f};
         target.walkTarget=target.pos;
@@ -2899,10 +2933,14 @@ int main(int argc, char** argv) {
     glfwSetFramebufferSizeCallback(window, framebufferCallback);
 
     host.renderer.setAssetRoot(assetRoot/"models");
+    host.renderer.setEnemyPoseSampling(enemyPoseHz,enemyPoseTrace);
+    host.renderer.setPhonePoseSampling(phonePoseHz,paperPhone);
     glfwSetWindowTitle(window,"Data");
     // Let the platform compositor pace presentation while gameplay remains fixed
     // at 60 Hz. The renderer interpolates camera state between simulation ticks.
-    glfwSwapInterval((multiplayerTest||combatRenderStress||combatCrowdStress||soulLifecycleDirectory||enemyMotionDirectory||agentPlaytest)?0:1);
+    // The hidden shadow benchmark measures draw completion without display pacing.
+    const bool shadowRotationEvidence=evidenceScenario&&std::strcmp(evidenceScenario,"shadow-rotation")==0;
+    glfwSwapInterval((multiplayerTest||combatRenderStress||combatCrowdStress||soulLifecycleDirectory||enemyMotionDirectory||agentPlaytest||shadowRotationEvidence|| (captureDemo&&enemyPoseTrace))?0:1);
     setMouseCaptured(window, host, host.game.state().started&&!host.game.state().attractMode);
     if(capturePaused||captureMenuPause)host.game.setUiPaused(true);
 
@@ -2913,7 +2951,7 @@ int main(int argc, char** argv) {
     if(captureDemo||captureHideHud)host.renderer.setHudVisible(false);
     if(roomInspectorSmoke){const int result=runRoomInspectorSmoke(host.game);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
     if(combatRenderStress){const int result=runCombatRenderStress(window,host);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
-    if(combatCrowdStress){const int result=runCombatCrowdStress(window,host);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
+    if(combatCrowdStress){const int result=runCombatCrowdStress(window,host,enemyPoseTrace);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
     if(soulLifecycleDirectory){const int result=runSoulLifecycleCapture(window,host,soulLifecycleDirectory,framebufferWidth,framebufferHeight);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
     if(enemyMotionDirectory){const int result=runEnemyMotionReel(window,host,enemyMotionDirectory,framebufferWidth,framebufferHeight);glfwDestroyWindow(window);host.audio.stopAll();glfwTerminate();return result;}
     if(evidenceScenario){
@@ -3344,7 +3382,7 @@ int main(int argc, char** argv) {
             host.liveCaptureRequested=false;
             glFinish();
             std::filesystem::path liveCapturePath;
-            const bool captured=captureLiveFramebuffer(renderState,framebufferWidth,framebufferHeight,liveCapturePath);
+            const bool captured=captureLiveFramebuffer(renderState,host.renderer.lastShadowObservation(),framebufferWidth,framebufferHeight,liveCapturePath);
             std::printf("LIVE_CAPTURE_%s path=%s frame=%d seed=%d room=%d\n",captured?"OK":"FAILED",liveCapturePath.string().c_str(),renderState.frame,renderState.roomSeed,renderState.roomIndex);
             std::fflush(stdout);
         }
@@ -3357,6 +3395,17 @@ int main(int argc, char** argv) {
         }
         const auto renderEnd=std::chrono::steady_clock::now();
         if(captureDemo){
+            if(enemyPoseTrace){
+                glFinish();
+                const auto drained=std::chrono::steady_clock::now();
+                const auto& pose=host.renderer.lastEnemyPoseObservation();
+                std::printf("ENEMY_POSE frame=%d evaluations=%d vertices=%zu skin_ms=%.6f draw_ms=%.6f complete_ms=%.6f shadow=%s digest=%s\n",
+                    captureFrames,pose.evaluations,pose.vertices,pose.skinMilliseconds,
+                    std::chrono::duration<double,std::milli>(renderEnd-renderBegin).count(),
+                    std::chrono::duration<double,std::milli>(drained-renderBegin).count(),
+                    shadowQualityName(host.renderer.lastShadowObservation().effective),
+                    dbnet::authoritativeStateDigestHex(host.game.state()).c_str());
+            }
             const auto swapBegin=std::chrono::steady_clock::now();
             glfwSwapBuffers(window);
             const auto frameEnd=std::chrono::steady_clock::now();
