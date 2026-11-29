@@ -1217,8 +1217,31 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
         gradedColor(cueColor[0],cueColor[1],cueColor[2],cueColor[3]);
     }
     glBegin(GL_TRIANGLES);
-    const float thinning=humanShellThinningAmount(target.armor,target.brute?4.0f:2.0f,target.slurpable);
-    for(std::size_t i=0;i+8<vertices.size();i+=9){const std::size_t triangle=i/9;const Vec3 rawA{vertices[i],vertices[i+1],vertices[i+2]},rawB{vertices[i+3],vertices[i+4],vertices[i+5]},rawC{vertices[i+6],vertices[i+7],vertices[i+8]},center=(rawA+rawB+rawC)*(1.0f/3.0f);if(humanShellTriangleMissingTowardCrit(triangle,thinning,center))continue;const Vec3 a=humanShellAbsorbTowardCrit(rawA,triangle,thinning),b=humanShellAbsorbTowardCrit(rawB,triangle,thinning),c=humanShellAbsorbTowardCrit(rawC,triangle,thinning);if(!shadow){Vec3 n{};triangle_geometry::faceNormal(a,b,c,n);glNormal3f(n.x,n.y,n.z);}glVertex3f(a.x,a.y,a.z);glVertex3f(b.x,b.y,b.z);glVertex3f(c.x,c.y,c.z);}glEnd();glPopMatrix();
+    const float thinning=humanShellThinningAmount(
+        target.armor,target.brute?4.0f:2.0f,target.slurpable);
+    for(std::size_t i=0;i+8<vertices.size();i+=9){
+        Vec3 a{vertices[i],vertices[i+1],vertices[i+2]};
+        Vec3 b{vertices[i+3],vertices[i+4],vertices[i+5]};
+        Vec3 c{vertices[i+6],vertices[i+7],vertices[i+8]};
+        if(thinning>0.0f){
+            const std::size_t triangle=i/9;
+            const Vec3 center=(a+b+c)*(1.0f/3.0f);
+            if(humanShellTriangleMissingTowardCrit(triangle,thinning,center))
+                continue;
+            a=humanShellAbsorbTowardCrit(a,triangle,thinning);
+            b=humanShellAbsorbTowardCrit(b,triangle,thinning);
+            c=humanShellAbsorbTowardCrit(c,triangle,thinning);
+        }
+        if(!shadow){
+            Vec3 n{};
+            triangle_geometry::faceNormal(a,b,c,n);
+            glNormal3f(n.x,n.y,n.z);
+        }
+        glVertex3f(a.x,a.y,a.z);
+        glVertex3f(b.x,b.y,b.z);
+        glVertex3f(c.x,c.y,c.z);
+    }
+    glEnd();glPopMatrix();
 }
 
 void DesktopRenderer::drawEnemyReactionBillboard(const GameState& state,const TargetState& target){
