@@ -2495,6 +2495,9 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
     if (landed) paperLandingTime_ = state.time;
     if (cut || landed || phonePoseSample_->bucket != bucket ||
         state.meleeVisual.actionSequence != phonePoseSample_->meleeSequence) {
+        if (!phonePoseSample_ && paperPhone_)
+            std::printf("PHONE_STYLE_ACTIVE paper-cutout hz=%d frame=%d menu_blend=%.6f\n",
+                phonePoseHz_, state.frame, state.phoneDisplay.presentationBlend);
         const Quat inverseHeading = quatConjugate(heading);
         phonePoseSample_ = PhonePoseSample{room, state.frame, bucket, state.meleeVisual.actionSequence,
             rotate(inverseHeading, framePhone_.position - state.player.pos),
@@ -2537,9 +2540,11 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
 }
 
 void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* codec) const {
+    // The exponentially decaying menu blend need not reach exactly zero.
+    constexpr float settledPhoneMenuBlend = 0.01f;
     const bool bypassPhonePose = !state.started || state.uiPaused || state.attractMode ||
         state.camera.firstPerson || !state.player.alive || state.player.downed || state.dead ||
-        state.upgradeMenu.active || state.phoneDisplay.presentationBlend > 0.0f || (codec && codec->open);
+        state.upgradeMenu.active || state.phoneDisplay.presentationBlend > settledPhoneMenuBlend || (codec && codec->open);
     preparePhonePose(state, bypassPhonePose);
     // All passes use this draw's pose inputs. Mirrored instances only translate the result.
     humanVerticesReady_.fill(false);
