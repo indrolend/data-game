@@ -176,15 +176,13 @@ constexpr float PHONE_DISPLAY_PLANE_OFFSET = 0.00115f;
 struct MenuFontAtlas {
     std::vector<unsigned char> bytes;
     stbtt_fontinfo info{};
-    bool cpuReady = false;
 
     bool load(const std::filesystem::path& path) {
         std::ifstream in(path, std::ios::binary);
         if (!in) return false;
         bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         if (bytes.empty()) return false;
-        cpuReady = stbtt_InitFont(&info, bytes.data(), stbtt_GetFontOffsetForIndex(bytes.data(), 0)) != 0;
-        return cpuReady;
+        return stbtt_InitFont(&info, bytes.data(), stbtt_GetFontOffsetForIndex(bytes.data(), 0)) != 0;
     }
 };
 
@@ -408,6 +406,10 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     const std::filesystem::path fontRoot = root.parent_path() / "fonts";
     const bool menuRegularLoaded = menuRegularFont.load(fontRoot / "SourceSans3-Regular.ttf");
     const bool menuSemiboldLoaded = menuSemiboldFont.load(fontRoot / "SourceSans3-Semibold.ttf");
+    if(!menuRegularLoaded || !menuSemiboldLoaded){
+        std::fprintf(stderr,"REQUIRED_FONT_FAILED\n");
+        return false;
+    }
     bool birdSpriteLoaded=false;
     {
         constexpr int width=1024,height=256;
@@ -423,6 +425,10 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
             birdSpriteLoaded=true;
         }
     }
+    if(!birdSpriteLoaded || !birdSpriteTexture_){
+        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED visual-humor-v-birds.rgba\n");
+        return false;
+    }
     const auto loadPhotoMaterial=[&](const std::filesystem::path& path,unsigned int& texture){
         constexpr int size=512;
         std::ifstream input(path,std::ios::binary);
@@ -434,15 +440,29 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,size,size,0,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
-        return true;
+        return texture != 0;
     };
     const auto materialRoot=root/"materials";
-    const bool grassPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-grass.rgb",fieldGrassTexture_);
-    const bool barkPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-bark.rgb",barkTexture_);
-    const bool stonePhotoLoaded=loadPhotoMaterial(materialRoot/"photo-stone-runtime.rgb",stoneTexture_);
-    const bool metalPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-metal-runtime.rgb",metalTexture_);
-    const bool sandPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-sand.rgb",sandTexture_);
-    const bool sterileTileLoaded=loadPhotoMaterial(materialRoot/"photo-sterile-tile.rgb",sterileTileTexture_);
+    if(!loadPhotoMaterial(materialRoot/"photo-grass.rgb",fieldGrassTexture_)){
+        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-grass.rgb\n");
+        return false;
+    }
+    if(!loadPhotoMaterial(materialRoot/"photo-stone-runtime.rgb",stoneTexture_)){
+        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-stone-runtime.rgb\n");
+        return false;
+    }
+    if(!loadPhotoMaterial(materialRoot/"photo-metal-runtime.rgb",metalTexture_)){
+        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-metal-runtime.rgb\n");
+        return false;
+    }
+    if(!loadPhotoMaterial(materialRoot/"photo-sand.rgb",sandTexture_)){
+        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-sand.rgb\n");
+        return false;
+    }
+    if(!loadPhotoMaterial(materialRoot/"photo-sterile-tile.rgb",sterileTileTexture_)){
+        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-sterile-tile.rgb\n");
+        return false;
+    }
     StaticModelData phone;
     const auto loadRequiredModel=[&](
         unsigned int& list,const std::filesystem::path& path,
@@ -481,8 +501,7 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     if(!loadRequiredModel(cityWallDoorBayModelList_,root/"environment"/"city"/"wall-door-bay.dbmesh"))return false;
     if(!loadRequiredModel(cityWallCornerModelList_,root/"environment"/"city"/"wall-corner.dbmesh"))return false;
     if(!loadRequiredModel(cityCrownModelList_,root/"environment"/"city"/"crown.dbmesh",true))return false;
-    if(!grassPhotoLoaded){std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED photo-grass.rgb\n");return false;}
-    std::printf("Models: phone=%s flower=prismatic human=%s trees=%s/%s/%s/%s cityModules=%s/%s/%s/%s/%s structural=%s/%s/%s/%s menuFont=%s/%s birds=%s photos=%s/%s/%s/%s/%s/%s\n","loaded","loaded","common","twisted","dead","pine","window","small-window","door","door-window","cornice","wall-window","wall-door","corner","crown",menuRegularLoaded?"regular":"bitmap",menuSemiboldLoaded?"semibold":"bitmap",birdSpriteLoaded?"v-atlas":"off","grass",barkPhotoLoaded?"bark":"off",stonePhotoLoaded?"stone":"off",metalPhotoLoaded?"metal":"off",sandPhotoLoaded?"sand":"off",sterileTileLoaded?"sterile":"off");
+    std::printf("Models: phone=loaded flower=prismatic human=loaded trees=common/twisted/dead/pine cityModules=loaded menuFont=regular/semibold birds=v-atlas photos=grass/stone/metal/sand/sterile\n");
     return true;
 }
 
@@ -516,7 +535,6 @@ void DesktopRenderer::drawBox(const Vec3& p, const Vec3& s, float pitch, float y
 }
 
 void DesktopRenderer::drawTexturedBox(unsigned int texture,const Vec3& p,const Vec3& s,float pitch,float yaw,float roll,const VisualColor& tint,float textureWorldScale,float texturePhase){
-    if(!texture){drawBox(p,s,pitch,yaw,roll,tint.r,tint.g,tint.b);return;}
     const float unit=1.0f/std::max(0.05f,textureWorldScale),uX=s.x*unit,uY=s.y*unit,uZ=s.z*unit;
     glPushMatrix();glTranslatef(p.x,p.y,p.z);glRotatef(yaw*180.0f/PI,0,1,0);glRotatef(pitch*180.0f/PI,1,0,0);glRotatef(roll*180.0f/PI,0,0,1);glScalef(s.x,s.y,s.z);
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,texture);
@@ -592,12 +610,11 @@ void cpuMeter(CpuCanvas& canvas, float x, float y, float w, float h, float fill,
 }
 
 const MenuFontAtlas& cpuMenuFont(bool semibold) {
-    return semibold && menuSemiboldFont.cpuReady ? menuSemiboldFont : menuRegularFont;
+    return semibold ? menuSemiboldFont : menuRegularFont;
 }
 
 float cpuTextWidth(const std::string& text, float px, bool semibold = false) {
     const MenuFontAtlas& font = cpuMenuFont(semibold);
-    if (!font.cpuReady) return static_cast<float>(text.size()) * px * 0.55f;
     const float scale = stbtt_ScaleForPixelHeight(&font.info, px);
     float width = 0.0f;
     int previous = 0;
@@ -613,7 +630,6 @@ float cpuTextWidth(const std::string& text, float px, bool semibold = false) {
 
 void cpuText(CpuCanvas& canvas, const std::string& text, float x, float baseline, float px, float r, float g, float b, float a, bool semibold = false, bool centered = false) {
     const MenuFontAtlas& font = cpuMenuFont(semibold);
-    if (!font.cpuReady) return;
     float pen = centered ? x - cpuTextWidth(text, px, semibold) * 0.5f : x;
     const float scale = stbtt_ScaleForPixelHeight(&font.info, px);
     int previous = 0;
@@ -655,7 +671,7 @@ float cpuStencilTextWidth(const std::string& text, float px) {
 
 void cpuStencilText(CpuCanvas& canvas,const std::string& text,float x,float baseline,float px,
                     float r,float g,float b,float a,float age,bool centered=false) {
-    const MenuFontAtlas& font=cpuMenuFont(true);if(!font.cpuReady||text.empty())return;
+    const MenuFontAtlas& font=cpuMenuFont(true);if(text.empty())return;
     float pen=centered?x-cpuStencilTextWidth(text,px)*0.5f:x;
     const float scale=stbtt_ScaleForPixelHeight(&font.info,px);
     std::uint32_t seed=phone_stencil::textSeed(text);const bool leftToRight=(seed&1u)==0u;int previous=0;
@@ -689,7 +705,7 @@ void cpuStencilText(CpuCanvas& canvas,const std::string& text,float x,float base
 // The full label seeds stable variation so it feels handmade without flicker.
 void cpuLetterSplatter(CpuCanvas& canvas,const std::string& text,float x,float baseline,float px,
                        const VisualColor& color,float opacity,int gesture,bool centered=false) {
-    const MenuFontAtlas& font=cpuMenuFont(true);if(!font.cpuReady||text.empty()||opacity<=0.0f)return;
+    const MenuFontAtlas& font=cpuMenuFont(true);if(text.empty()||opacity<=0.0f)return;
     float pen=centered?x-cpuStencilTextWidth(text,px)*0.5f:x;
     const float scale=stbtt_ScaleForPixelHeight(&font.info,px);
     std::uint32_t seed=phone_stencil::textSeed(text)^static_cast<std::uint32_t>(gesture*0x9e3779b9u);int previous=0;
@@ -714,7 +730,7 @@ void cpuLetterSplatter(CpuCanvas& canvas,const std::string& text,float x,float b
 
 void drawPaletteMenuTitle(const std::string& text, float centerX, float centerY, float px, float time, float opacity = 1.0f) {
     const MenuFontAtlas& font = cpuMenuFont(true);
-    if (!font.cpuReady || text.empty()) return;
+    if (text.empty()) return;
     constexpr float rasterSupersample = 2.0f;
     constexpr float rasterToScreen = 1.0f / rasterSupersample;
     struct CachedTitleGlyph {
@@ -1326,7 +1342,7 @@ void DesktopRenderer::drawCityGround(int tileIndex, bool finite) const{
 
 void DesktopRenderer::drawBirdFlocks(const GameState& state,int tileIndex,room_environment::RoomSetting setting) const{
     if(shadowGeometryPass_)return;
-    if(!birdSpriteTexture_||(setting!=room_environment::RoomSetting::Field&&setting!=room_environment::RoomSetting::Coastal))return;
+    if((setting!=room_environment::RoomSetting::Field&&setting!=room_environment::RoomSetting::Coastal))return;
     // The public-domain atlas contains authored idle, peck, hop, takeoff,
     // flight and landing rows. Deterministic local schedules make the birds
     // inhabitants of each room; nearby violence interrupts every schedule.

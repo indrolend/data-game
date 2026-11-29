@@ -7,7 +7,6 @@ sources are retained here so the game's visual ingredients remain auditable.
 | Runtime material | ambientCG asset | Source |
 | --- | --- | --- |
 | `photo-grass` | Grass001 | https://ambientcg.com/view?id=Grass001 |
-| `photo-bark` | Bark014 | https://ambientcg.com/view?id=Bark014 |
 | `photo-stone` | Rock064 | https://ambientcg.com/view?id=Rock064 |
 | `photo-metal` | MetalWalkway014 | https://ambientcg.com/view?id=MetalWalkway014 |
 | `photo-sand` | Ground054 | https://ambientcg.com/view?id=Ground054 |

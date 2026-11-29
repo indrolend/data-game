@@ -106,7 +106,6 @@ private:
     mutable unsigned int phoneDisplayTexture_ = 0;
     mutable unsigned int fieldGrassTexture_ = 0;
     mutable unsigned int citySurfaceTexture_ = 0;
-    mutable unsigned int barkTexture_ = 0;
     mutable unsigned int stoneTexture_ = 0;
     mutable unsigned int metalTexture_ = 0;
     mutable unsigned int sandTexture_ = 0;
