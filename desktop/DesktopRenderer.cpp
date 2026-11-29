@@ -1222,12 +1222,17 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
     const Vec3 critCenter=humanShellCritCenter();
     const float shellAbsorption=
         smoothStep01(clampf(thinning/0.44f,0.0f,1.0f))*0.075f;
-    for(std::size_t i=0;i+8<vertices.size();i+=9){
-        Vec3 a{vertices[i],vertices[i+1],vertices[i+2]};
-        Vec3 b{vertices[i+3],vertices[i+4],vertices[i+5]};
-        Vec3 c{vertices[i+6],vertices[i+7],vertices[i+8]};
+    const auto& indices=humanModel_.indices;
+    const auto vertexAt=[&](std::uint32_t index){
+        const std::size_t offset=static_cast<std::size_t>(index)*3u;
+        return Vec3{vertices[offset],vertices[offset+1],vertices[offset+2]};
+    };
+    for(std::size_t i=0;i+2<indices.size();i+=3){
+        Vec3 a=vertexAt(indices[i]);
+        Vec3 b=vertexAt(indices[i+1]);
+        Vec3 c=vertexAt(indices[i+2]);
         if(thinning>0.0f){
-            const std::size_t triangle=i/9;
+            const std::size_t triangle=i/3;
             const Vec3 center=(a+b+c)*(1.0f/3.0f);
             const float sample=humanShellTriangleDataSample(triangle);
             const float threshold=clampf(

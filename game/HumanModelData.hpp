@@ -7,6 +7,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 struct HumanModelVertex {
   float position[3];
@@ -46,6 +47,7 @@ struct HumanModelFootTargets {
 
 struct HumanModelData {
   std::vector<HumanModelVertex> vertices;
+  std::vector<std::uint32_t> indices;
   std::vector<HumanModelBone> bones;
   std::vector<HumanModelPose> poses;
   unsigned int frameCount = 0;
@@ -123,6 +125,28 @@ struct HumanModelData {
       point(bindMatrix, vertex.position, bound);
       std::copy(bound, bound + 3, vertex.position);
     }
+
+    static_assert(sizeof(HumanModelVertex) == 36);
+    std::unordered_map<std::string, std::uint32_t> lookup;
+    std::vector<HumanModelVertex> unique;
+    indices.clear();
+    indices.reserve(vertices.size());
+
+    for (const auto &vertex : vertices) {
+      const std::string key(
+          reinterpret_cast<const char *>(&vertex), sizeof(vertex));
+      const auto result = lookup.emplace(
+          key, static_cast<std::uint32_t>(unique.size()));
+      if (result.second)
+        unique.push_back(vertex);
+      indices.push_back(result.first->second);
+    }
+
+    vertices = std::move(unique);
+    for (int side = 0; side < 2; ++side) {
+      footCorrectionWeights_[side].clear();
+      footAnchorWeights_[side].clear();
+    }
   }
 
   bool valid() const {
@@ -194,7 +218,9 @@ struct HumanModelData {
       output[i * 3] = sum[0] * unitScale;
       output[i * 3 + 1] = (sum[1] - minY) * unitScale;
       output[i * 3 + 2] = sum[2] * unitScale;
-      if (footTargets.active) {
+    }
+    if (footTargets.active) {
+      for (const std::uint32_t i : indices) {
         for (int side = 0; side < 2; ++side) {
           const float weight=footAnchorWeights_[side][i];
           footAnchorTotals[side]+=weight;
@@ -202,9 +228,8 @@ struct HumanModelData {
             footAnchors[side][axis]+=output[i*3u+axis]*weight;
         }
       }
-    }
-    if (footTargets.active)
       applyFootTargets(output, footTargets, footAnchors, footAnchorTotals);
+    }
   }
 
 
