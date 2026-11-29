@@ -25,7 +25,7 @@ public:
     void resize(int width, int height);
     void setHudVisible(bool visible);
     void setEnemyPoseSampling(int hz, bool trace);
-    void setPhonePoseSampling(int hz) { phonePoseHz_ = hz; phonePoseSample_.reset(); }
+    void setPhonePoseSampling(int hz, bool paper) { phonePoseHz_ = hz; paperPhone_ = paper; phonePoseSample_.reset(); }
     struct EnemyPoseObservation { int evaluations=0; std::size_t vertices=0; double skinMilliseconds=0.0; };
     const EnemyPoseObservation& lastEnemyPoseObservation() const { return enemyPoseObservation_; }
     void setAtmosphereProfile(render_contract::AtmosphereProfile profile);
@@ -54,7 +54,12 @@ private:
         float screenOffset;
     };
     void preparePhonePose(const GameState& state, bool bypass) const;
+    void drawPhonePaperBacking() const;
     int phonePoseHz_ = 0;
+    bool paperPhone_ = false;
+    mutable bool framePaperPhone_ = false;
+    mutable bool lastPhoneGrounded_ = false;
+    mutable float paperLandingTime_ = -1.0f;
     mutable std::optional<PhonePoseSample> phonePoseSample_;
     mutable Vec3 lastPhonePosition_;
     mutable PhoneTransformState framePhone_;

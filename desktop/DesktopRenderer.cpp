@@ -1713,7 +1713,11 @@ void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_envi
         drawRoomTile(state,plan,state.topology.currentTileIndex+offset,response);
     }
     doorwayView.clear();
-    if(!state.camera.firstPerson&&state.player.alive){if(phoneModelList_)drawStaticModel(phoneModelList_,framePhone_.position,framePhoneBodyScale_,framePhone_.orientation);else drawBox(framePhone_.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},framePhone_.orientation,0,0,0);}
+    if(!state.camera.firstPerson&&state.player.alive){
+        drawPhonePaperBacking();
+        if(phoneModelList_)drawStaticModel(phoneModelList_,framePhone_.position,framePhoneBodyScale_,framePhone_.orientation);
+        else drawBox(framePhone_.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},framePhone_.orientation,0,0,0);
+    }
     if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){if(phoneModelList_)drawStaticModel(phoneModelList_,peer.phoneTransform.position,peer.phoneVisual.bodyScale,peer.phoneTransform.orientation);else drawBox(peer.phoneTransform.position,{PHONE_BODY_WIDTH,PHONE_BODY_HEIGHT,PHONE_BODY_DEPTH},peer.phoneTransform.orientation,0,0,0);}
     const float tileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;const auto setting=plan.setting;
     for (int offset = -1; offset <= 1; ++offset) {
@@ -2475,6 +2479,7 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
     framePhone_ = state.phoneTransform;
     framePhoneBodyScale_ = state.phoneVisual.bodyScale;
     framePhoneScreenScale_ = state.phoneVisual.screenScale;
+    framePaperPhone_ = paperPhone_ && phonePoseHz_ > 0 && !bypass;
     if (phonePoseHz_ == 0 || bypass) {
         phonePoseSample_.reset();
         return;
@@ -2484,16 +2489,43 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
     const Quat heading = quatNormalized({0.0f, framePhone_.orientation.y, 0.0f, framePhone_.orientation.w});
     const std::array<int, 2> room{state.roomSeed, state.roomIndex};
     const auto bucket = static_cast<std::int64_t>(std::floor(static_cast<double>(state.time) * phonePoseHz_ + 0.0001));
-    if (!phonePoseSample_ || phonePoseSample_->room != room || phonePoseSample_->bucket != bucket ||
-        state.frame < phonePoseSample_->frame || state.meleeVisual.actionSequence != phonePoseSample_->meleeSequence ||
-        lengthSq(lastPhonePosition_ - state.player.pos) > 4.0f) {
+    const bool cut = !phonePoseSample_ || phonePoseSample_->room != room ||
+        state.frame < phonePoseSample_->frame || bucket < phonePoseSample_->bucket ||
+        lengthSq(lastPhonePosition_ - state.player.pos) > 4.0f;
+    const bool landed = framePaperPhone_ && !cut && !lastPhoneGrounded_ && state.player.grounded;
+    if (cut) paperLandingTime_ = -1.0f;
+    if (landed) paperLandingTime_ = state.time;
+    if (cut || landed || phonePoseSample_->bucket != bucket ||
+        state.meleeVisual.actionSequence != phonePoseSample_->meleeSequence) {
         const Quat inverseHeading = quatConjugate(heading);
         phonePoseSample_ = PhonePoseSample{room, state.frame, bucket, state.meleeVisual.actionSequence,
             rotate(inverseHeading, framePhone_.position - state.player.pos),
             inverseHeading * framePhone_.orientation, framePhoneBodyScale_, framePhoneScreenScale_,
             dot3(framePhone_.screenCenter - framePhone_.position, framePhone_.screenNormal)};
+        if (framePaperPhone_) {
+            // Keep the screen attached to the same paper cutout through each beat.
+            const auto& melee = state.meleeVisual;
+            const float landingAge = state.time - paperLandingTime_;
+            Vec3 shape{1.08f, 1.0f, 0.38f};
+            if (state.player.grounded && paperLandingTime_ >= 0 && landingAge < 0.23f)
+                shape = landingAge < 0.12f ? Vec3{1.36f, 0.72f, 0.38f} : Vec3{0.96f, 1.12f, 0.38f};
+            else if (melee.visualTimer > 0.0f || melee.airLungeLandingPending) {
+                const float progress = 1.0f - clampf(melee.visualTimer / std::max(0.001f, melee.visualDuration), 0.0f, 1.0f);
+                shape = progress < 0.18f ? Vec3{1.27f, 0.83f, 0.38f}
+                    : progress < 0.76f || melee.airLungeLandingPending ? Vec3{0.87f, 1.31f, 0.38f}
+                    : Vec3{1.18f, 0.92f, 0.38f};
+            }
+            auto& sample = *phonePoseSample_;
+            if (state.player.grounded)
+                sample.offset.y += PHONE_BODY_HEIGHT * sample.bodyScale.y * (shape.y - 1.0f) * 0.5f;
+            sample.bodyScale = {sample.bodyScale.x * shape.x, sample.bodyScale.y * shape.y, sample.bodyScale.z * shape.z};
+            sample.screenScale.x *= shape.x;
+            sample.screenScale.y *= shape.y;
+            sample.screenOffset *= shape.z;
+        }
     }
     lastPhonePosition_ = state.player.pos;
+    lastPhoneGrounded_ = state.player.grounded;
     phonePoseSample_->frame = state.frame;
     const auto& sample = *phonePoseSample_;
     framePhone_.position = state.player.pos + rotate(heading, sample.offset);
@@ -2504,6 +2536,14 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
     framePhone_.screenCenter = framePhone_.position + framePhone_.screenNormal * sample.screenOffset;
     framePhoneBodyScale_ = sample.bodyScale;
     framePhoneScreenScale_ = sample.screenScale;
+}
+
+void DesktopRenderer::drawPhonePaperBacking() const {
+    if (!framePaperPhone_) return;
+    drawBox(framePhone_.position - framePhone_.screenNormal * (PHONE_BODY_DEPTH * framePhoneBodyScale_.z * 0.5f),
+        {(PHONE_BODY_WIDTH + 0.010f) * framePhoneBodyScale_.x,
+         (PHONE_BODY_HEIGHT + 0.010f) * framePhoneBodyScale_.y, 0.0015f},
+        framePhone_.orientation, 0.98f, 0.89f, 0.63f);
 }
 
 void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* codec) const {
@@ -2706,6 +2746,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     const GLboolean phoneDepthWasEnabled=developerPhoneOverlay?glIsEnabled(GL_DEPTH_TEST):GL_FALSE;
     if(developerPhoneOverlay)glDisable(GL_DEPTH_TEST);
     if (developerPhoneOverlay || state.phoneVisual.visible || state.upgradeMenu.active) {
+        drawPhonePaperBacking();
         const Vec3 phonePos=framePhone_.position;
         const auto& pv=state.phoneVisual;
         const Quat phoneOrientation=framePhone_.orientation;
