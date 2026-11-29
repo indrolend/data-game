@@ -108,7 +108,6 @@ constexpr float ROOM_DEPTH = world::RoomDepth;
 constexpr int ROOM_VISUAL_HORIZON = 2;
 constexpr float ROOM_WALL_HEIGHT = world::RoomWallHeight;
 constexpr float PI = 3.14159265358979323846f;
-constexpr float SHADOW_PROJECTION_SCALE = 0.5f;
 constexpr float PHONE_DISPLAY_INSET_X = 0.94f;
 constexpr float PHONE_DISPLAY_INSET_Y = 0.96f;
 constexpr float PHONE_DISPLAY_PLANE_OFFSET = 0.00115f;
@@ -226,82 +225,6 @@ void cube(bool drawTop = true) {
 bool usesFieldIsland(const GameState& state) {
     return room_environment::hasFiniteGround(room_environment::roomBoundary(state.roomSeed,state.roomIndex),
         state.rallyLab || state.traversalLab || state.slopeLab);
-}
-
-float shadowReceiverHeight(const GameState& state,float worldX,float worldZ,float radius){
-    const float localZ=worldZ-std::floor((worldZ+ROOM_DEPTH*0.5f)/ROOM_DEPTH)*ROOM_DEPTH;
-    float height=usesFieldIsland(state) ? world::GroundSurfaceY : 0.0f;
-    for(int i=0;i<state.roomColliderCount;++i){const RoomCollider& c=state.roomColliders[i];if(worldX>c.minX-radius&&worldX<c.maxX+radius&&localZ>c.minZ-radius&&localZ<c.maxZ+radius)height=std::max(height,c.topY);}
-    for(int i=0;i<state.slopeSupportCount;++i){const auto sample=sampleSlopeSupport(state.slopeSupports[i],worldX,localZ);if(sample.inside&&sample.classification!=SupportClassification::Steep)height=std::max(height,sample.height);}
-    for(int i=0;i<state.rockSupportCount;++i){const auto sample=faceted_rock::sampleSupportFootprint(state.rockSupports[i],worldX,localZ,radius);if(sample.inside)height=std::max(height,sample.height);}
-    return height;
-}
-
-void drawGroundShadow(const Vec3& caster, float halfWidth, float halfDepth, float height, float alpha,float receiverY,const Vec3& sunDirection,bool island=false, world::finite_ground::Footprint footprint = {}) {
-    constexpr int segments = 8;
-    const float sunXOverY=sunDirection.x/sunDirection.y;
-    const float sunZOverY=sunDirection.z/sunDirection.y;
-    const Vec3 center{
-        caster.x-height*SHADOW_PROJECTION_SCALE*sunXOverY,
-        receiverY+0.012f,
-        caster.z-height*SHADOW_PROJECTION_SCALE*sunZOverY
-    };
-    const float stretch=height*0.16f;
-    const float angle=std::atan2(-sunXOverY,-sunZOverY);
-    const float c=std::cos(angle),s=std::sin(angle);
-    glColor4f(0.012f,0.018f,0.022f,alpha);
-    std::array<Vec3, 16> outline{};
-    for (int i = 0; i < segments; ++i) {
-        const float a = 2.0f * PI * static_cast<float>(i) / segments;
-        const float x = std::cos(a) * (halfWidth + stretch * 0.35f);
-        const float z = std::sin(a) * (halfDepth + stretch);
-        outline[i] = {center.x + x*c - z*s, center.y, center.z + x*s + z*c};
-    }
-    const auto draw = [](const auto& polygon, int count) {
-        if (count < 3) return;
-        glBegin(GL_TRIANGLE_FAN);
-        for (int i = 0; i < count; ++i) {
-            const Vec3& point = polygon[i];
-            glVertex3f(point.x, point.y, point.z);
-        }
-        glEnd();
-    };
-    if (!island) {
-        draw(outline, segments);
-        return;
-    }
-    const int centerTile = static_cast<int>(std::floor((center.z + ROOM_DEPTH * 0.5f) / ROOM_DEPTH));
-    for (int tile = centerTile - 1; tile <= centerTile + 1; ++tile) {
-        const float tileZ = tile * ROOM_DEPTH;
-        for (const auto& surface : footprint.surfaces()) {
-            auto polygon = outline;
-            int count = segments;
-            const auto clip = [&](auto distance) {
-                if (count == 0) return;
-                std::array<Vec3, 16> clipped{};
-                int retained = 0;
-                Vec3 previous = polygon[count - 1];
-                float previousDistance = distance(previous);
-                for (int i = 0; i < count; ++i) {
-                    const Vec3 current = polygon[i];
-                    const float currentDistance = distance(current);
-                    if ((previousDistance >= 0.0f) != (currentDistance >= 0.0f))
-                        clipped[retained++] = previous + (current - previous) *
-                            (previousDistance / (previousDistance - currentDistance));
-                    if (currentDistance >= 0.0f) clipped[retained++] = current;
-                    previous = current;
-                    previousDistance = currentDistance;
-                }
-                polygon = clipped;
-                count = retained;
-            };
-            clip([&](const Vec3& p) { return p.x + surface.halfWidth; });
-            clip([&](const Vec3& p) { return surface.halfWidth - p.x; });
-            clip([&](const Vec3& p) { return p.z - (tileZ + surface.minZ); });
-            clip([&](const Vec3& p) { return tileZ + surface.maxZ - p.z; });
-            draw(polygon, count);
-        }
-    }
 }
 
 Quat quaternionFromEulerXYZ(float x,float y,float z) {
@@ -1494,12 +1417,6 @@ void DesktopRenderer::drawFieldBackdrop(const GameState& state,int tileIndex) co
         { 4.80f,-20.7f+driftA,4.4f, 0.12f,pineTreeModelList_,0.70f,0},
         {10.40f,-21.9f-driftB,3.5f,-0.46f,twistedTreeModelList_,0.74f,2},
     };
-    glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
-    for(const auto& tree:group){
-        if(!shadowGeometryPass_&&render_contract::usesProceduralGroundShadows(frameShadowQuality_))
-            drawGroundShadow({tree.x,0,z0+tree.z},0.46f,0.34f,tree.height*0.34f,0.18f,0.0f,frameSunDirection_);
-    }
-    glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);
     int treeIndex=0;
     for(const auto& tree:group){
         const unsigned int treeKey=key+static_cast<unsigned int>((tree.z+20.0f)*17.0f)+static_cast<unsigned int>(treeIndex++)*97u;
@@ -1662,7 +1579,7 @@ bool DesktopRenderer::ensureShadowMap(int size) const{
         shadowDeleteFramebuffers=loadGlProc<DeleteFramebuffersProc>("glDeleteFramebuffers","glDeleteFramebuffersEXT");
         shadowActiveTexture=loadGlProc<ActiveTextureProc>("glActiveTexture","glActiveTextureARB");
         shadowMapSupported_=shadowGenFramebuffers&&shadowBindFramebuffer&&shadowFramebufferTexture2D&&shadowCheckFramebufferStatus&&shadowActiveTexture;
-        std::printf("Directional shadow map: %s\n",shadowMapSupported_?"supported":"compatibility fallback");
+        std::printf("Directional shadow map: %s\n",shadowMapSupported_?"supported":"unsupported");
     }
     if(!shadowMapSupported_||size<=0)return false;
     if(shadowFramebuffer_&&shadowMapSize_==size)return true;
@@ -2116,10 +2033,6 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                 // The converted models are one unit tall and grounded at Y=0.
                 // Preserve their authored proportions, using prop height as the
                 // single source of truth for climbing and world scale.
-                glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
-                if(!shadowGeometryPass_&&render_contract::usesProceduralGroundShadows(frameShadowQuality_))
-                    drawGroundShadow(p,prop.size.x*0.18f,prop.size.z*0.16f,prop.size.y*0.32f,0.22f,island ? world::GroundSurfaceY : 0.0f,frameSunDirection_,island,frameGroundFootprint_);
-                glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);
                 drawStaticModel(authoredTree,p+Vec3{0,0.008f,0},{prop.size.y*widthCorrection*authoredVariant.widthScale,prop.size.y,prop.size.y*widthCorrection*authoredVariant.depthScale},quaternionFromEulerXYZ(authoredVariant.pitch,prop.yaw+authoredVariant.yawJitter,authoredVariant.roll));
                 const VisualColor bark{0.28f,0.205f,0.13f};
                 const float rootRadius=std::max(prop.size.x,prop.size.z)*0.075f;
@@ -2460,7 +2373,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     auto lightRig=room_lighting::roomLightRig(plan.setting,plan.form);
     const bool openSky=plan.setting!=room_environment::RoomSetting::Sterile;
     const auto resolvedSun=render_contract::resolveSunState(atmosphereInputs.time,openSky,lightRig.sunDirection);
-    lightRig.sunDirection=resolvedSun.direction;frameSunDirection_=resolvedSun.direction;
+    lightRig.sunDirection=resolvedSun.direction;
     const float objectiveProgress=state.requiredSouls>0?static_cast<float>(state.depositedSouls)/static_cast<float>(state.requiredSouls):0.0f;
     float captureActivity=0.0f;Vec3 capturePosition=state.phoneTransform.screenCenter;
     for(const auto& target:state.targets)if(target.alive&&target.slurpable){const float activity=clampf(std::max({target.vacuumPullAmount,target.soulVisual.latchAmount*0.72f,target.ingestProgress}),0.0f,1.0f);if(activity>captureActivity){captureActivity=activity;capturePosition=target.pos+Vec3{0,0.57f+target.soulVisual.verticalOffset,0};}}
@@ -2477,7 +2390,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         state.upgradeMenu.active,state.attractMode);
     auto shadowQuality=render_contract::resolveShadowQuality(shadowControl_,state.localSettings.graphicsPreset,state.localSettings.shadows,true);
     const auto requestedShadowQuality=shadowQuality;
-    const bool mappedRequested=shadowQuality==render_contract::ShadowQuality::MappedNormal||shadowQuality==render_contract::ShadowQuality::MappedPretty;
+    const bool mappedRequested=shadowQuality!=render_contract::ShadowQuality::Off;
     const float fixtureShadowTileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
     auto localShadowSource=room_lighting::primaryLocalShadowSource(lightRig,fixtureShadowTileOrigin);
     if(localShadowSource.enabled&&((lightingControl_.localLightMask&(1u<<localShadowSource.lightIndex))==0||lightingControl_.localLightIntensity[static_cast<std::size_t>(localShadowSource.lightIndex)]<=0.001f))localShadowSource.enabled=false;
@@ -2488,7 +2401,6 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     // implementation. That made lighting ablations change two causal variables
     // and allowed octagonal ground shadows to reappear during mapped-shadow work.
     if(mappedRequested&&!mappedReady)shadowQuality=render_contract::ShadowQuality::Off;
-    frameShadowQuality_=shadowQuality;
     const float mappedStrength=(localFixtureShadow?(requestedShadowQuality==render_contract::ShadowQuality::MappedPretty?0.62f:0.52f):(requestedShadowQuality==render_contract::ShadowQuality::MappedPretty?0.38f:0.31f)*resolvedSun.daylight)*shadowControl_.strengthScale;
     shadowObservation_={};shadowObservation_.requested=requestedShadowQuality;shadowObservation_.effective=shadowQuality;shadowObservation_.mappedRequested=mappedRequested;shadowObservation_.mappedReady=mappedReady;shadowObservation_.directional=directionalShadow;shadowObservation_.localFixture=localFixtureShadow;shadowObservation_.supported=shadowMapSupported_;shadowObservation_.sourceIndex=localFixtureShadow?localShadowSource.lightIndex:-1;shadowObservation_.sourcePosition=localFixtureShadow?localShadowSource.worldPosition:Vec3{};shadowObservation_.resolution=mappedRequested?(shadowControl_.resolution>0?shadowControl_.resolution:render_contract::shadowMapResolution(requestedShadowQuality)):0;shadowObservation_.strength=mappedReady?mappedStrength:0.0f;shadowObservation_.coverage=mappedRequested?(localShadowSource.enabled?localShadowSource.coverage:render_contract::shadowCoverage(requestedShadowQuality))*shadowControl_.coverageScale:0.0f;shadowObservation_.biasFactor=shadowControl_.biasFactor;shadowObservation_.biasUnits=shadowControl_.biasUnits;shadowObservation_.projectionHash=mappedReady?shadowProjectionHash_:0;
     glClearColor(atmosphere.background.r,atmosphere.background.g,atmosphere.background.b,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -2589,24 +2501,6 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         drawBox({41.35f,0.18f,-0.80f},{1.8f,0.055f,0.055f},0,0.18f,0,VisualIdentity::SecretCable.r,VisualIdentity::SecretCable.g,VisualIdentity::SecretCable.b);
         drawBox({41.45f,0.16f,0.76f},{2.1f,0.045f,0.045f},0,-0.22f,0,VisualIdentity::SecretCable.r,VisualIdentity::SecretCable.g,VisualIdentity::SecretCable.b);
     }
-
-    // A pause menu overlays the live world, so its frozen actors still own their
-    // shadows. Only presentations that replace gameplay suppress world shadows.
-    if(shadowQuality==render_contract::ShadowQuality::Cheap){
-    const bool island = usesFieldIsland(state);
-    glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
-    if(!menuPresentation&&!state.camera.firstPerson&&state.player.alive)drawGroundShadow(state.phoneTransform.position,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,state.player.pos.x,state.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
-    if(!menuPresentation&&state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive)drawGroundShadow(peer.player.pos,0.25f,0.18f,0.95f,0.20f,shadowReceiverHeight(state,peer.player.pos.x,peer.player.pos.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);
-    if(!menuPresentation){
-    const float shadowTileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
-    for(int offset=-1;offset<=1;++offset)for(auto target:state.targets)if(target.alive){target.pos.z=shadowTileOrigin+static_cast<float>(offset)*ROOM_DEPTH+(target.pos.z-std::floor((target.pos.z+ROOM_DEPTH*0.5f)/ROOM_DEPTH)*ROOM_DEPTH);if(!actorVisible(target.pos))continue;const float receiver=shadowReceiverHeight(state,target.pos.x,target.pos.z,0.14f);if(!target.slurpable){drawGroundShadow(target.pos,0.30f*target.scale,0.22f*target.scale,1.1f*target.scale,0.13f,receiver,resolvedSun.direction,island,frameGroundFootprint_);drawGroundShadow(target.pos,0.19f*target.scale,0.12f*target.scale,0.08f*target.scale,0.16f+target.visualReaction.commitment*0.05f,receiver,resolvedSun.direction,island,frameGroundFootprint_);}else if(target.soulVisual.visible&&target.soulCubeAmount>0.001f)drawGroundShadow(target.pos,0.26f*target.scale,0.26f*target.scale,0.72f*target.scale,0.16f,receiver,resolvedSun.direction,island,frameGroundFootprint_);}
-    for(const auto& flower:state.flowers)if(flower.active){const Vec3 p{flower.pos.x,flower.pos.y,flower.pos.z+shadowTileOrigin};drawGroundShadow(p,0.27f,0.27f,0.72f,0.16f,shadowReceiverHeight(state,p.x,p.z,0.12f),resolvedSun.direction,island,frameGroundFootprint_);}
-    for(const auto& bullet:state.bullets)if(bullet.alive){const float radius=0.40f*(bullet.brute?1.7f:1.0f);drawGroundShadow(bullet.pos,radius,radius,radius*2.0f,0.14f,shadowReceiverHeight(state,bullet.pos.x,bullet.pos.z,0.10f),resolvedSun.direction,island,frameGroundFootprint_);}
-    // Static room geometry already provides the receiving floor and its own
-    // lighting. Projecting every collider (including room-scale walls) onto the
-    // floor created large overlapping black sheets unrelated to visible casters.
-    }
-    glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);}
 
     const bool developerPhoneOverlay=false;
     const GLboolean phoneDepthWasEnabled=developerPhoneOverlay?glIsEnabled(GL_DEPTH_TEST):GL_FALSE;

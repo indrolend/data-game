@@ -15,7 +15,7 @@
 - `lighting show` reports lighting-control overrides; `lighting input time <seconds>` freezes time and `lighting input time live` releases it.
 - Isolate sterile fixtures with `lighting lights isolate <0..2>`, restore them with `lighting lights all`, toggle one with `lighting light <0..2> on|off`, and sweep its contribution with `lighting light <0..2> intensity <0..4>`.
 - `shadow show` reports requested/effective shadow paths and mapped readiness.
-- Isolate paths with `shadow mode off|cheap|normal|pretty|auto`.
+- Isolate paths with `shadow mode off|low|normal|pretty|auto`.
 - Tune mapped shadows with `shadow strength <0..3>`, `shadow resolution 0|256|512|1024|2048|4096`, `shadow bias <factor> <units>`, and `shadow coverage <0.25..4>`.
 - Inspect the depth texture with `shadow depth-map on` and caster geometry with `shadow geometry on`; use the corresponding `off` commands to return to gameplay.
 - `shadow reset` restores renderer-owned defaults without changing authoritative gameplay state.

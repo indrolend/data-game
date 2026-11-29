@@ -1076,7 +1076,7 @@ void executeDeveloperCodec(HostState& host){
                 line.str("");line.clear();line<<"strength "<<std::fixed<<std::setprecision(2)<<observed.strength<<" resolution "<<observed.resolution<<" coverage "<<observed.coverage;host.codec.write(line.str());
                 line.str("");line.clear();line<<"bias "<<observed.biasFactor<<' '<<observed.biasUnits<<" depth-map "<<(control.showDepthMap?"on":"off")<<" geometry "<<(control.geometryOnly?"on":"off");host.codec.write(line.str());
             }else if(command.kind==ShadowCommandKind::Invalid||!applyShadowCommand(control,command)){
-                host.codec.write("INVALID SHADOW COMMAND");host.codec.write("shadow mode auto/off/cheap/normal/pretty");host.codec.write("shadow strength N | resolution 0/256/512/1024/2048/4096");host.codec.write("shadow bias FACTOR UNITS | coverage N");host.codec.write("shadow depth-map on/off | geometry on/off");
+                host.codec.write("INVALID SHADOW COMMAND");host.codec.write("shadow mode auto/off/low/normal/pretty");host.codec.write("shadow strength N | resolution 0/256/512/1024/2048/4096");host.codec.write("shadow bias FACTOR UNITS | coverage N");host.codec.write("shadow depth-map on/off | geometry on/off");
             }else host.codec.write("SHADOW UPDATED");
             break;
         }
@@ -3412,7 +3412,7 @@ int main(int argc, char** argv) {
             const bool attractRunning=!captureStart||(host.game.state().attractMode&&!host.game.state().uiPaused);
             const bool captured=attractRunning&&captureFramebuffer(capturePath,framebufferWidth,framebufferHeight);
             const auto& shadow=host.renderer.lastShadowObservation();
-            std::printf("SHADOW_OBSERVATION requested=%s effective=%s mapped_ready=%d supported=%d source=%s source_index=%d source_position=(%.3f,%.3f,%.3f) resolution=%d strength=%.4f coverage=%.4f cheap_ground=%d\n",shadowQualityName(shadow.requested),shadowQualityName(shadow.effective),shadow.mappedReady?1:0,shadow.supported?1:0,shadow.localFixture?"ceiling-fixture":(shadow.directional?"directional":"none"),shadow.sourceIndex,shadow.sourcePosition.x,shadow.sourcePosition.y,shadow.sourcePosition.z,shadow.resolution,shadow.strength,shadow.coverage,render_contract::usesProceduralGroundShadows(shadow.effective)?1:0);
+            std::printf("SHADOW_OBSERVATION requested=%s effective=%s mapped_ready=%d supported=%d source=%s source_index=%d source_position=(%.3f,%.3f,%.3f) resolution=%d strength=%.4f coverage=%.4f\n",shadowQualityName(shadow.requested),shadowQualityName(shadow.effective),shadow.mappedReady?1:0,shadow.supported?1:0,shadow.localFixture?"ceiling-fixture":(shadow.directional?"directional":"none"),shadow.sourceIndex,shadow.sourcePosition.x,shadow.sourcePosition.y,shadow.sourcePosition.z,shadow.resolution,shadow.strength,shadow.coverage);
             std::printf("CAPTURE_FRAME_%s %s\n",captured?"OK":"FAILED",capturePath);
             glfwSetWindowShouldClose(window,GLFW_TRUE);
         }
