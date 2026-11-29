@@ -950,6 +950,55 @@ std::uint64_t phoneDisplayRenderKey(const GameState& state, const DeveloperCodec
     if(state.dead || state.phoneDisplay.mode == PhoneDisplayMode::Off ||
        state.phoneDisplay.mode == PhoneDisplayMode::Death)return 0;
     std::uint64_t hash = 1469598103934665603ull;
+    const auto& displayState = state.phoneDisplay;
+    const bool menuVisible =
+        (codec && codec->open && !codec->consoleFocused) ||
+        state.upgradeMenu.active || state.cinematic.introActive ||
+        !state.started ||
+        (state.started && state.uiPaused && !state.multiplayer.enabled);
+
+    hashPhoneDisplayValue(hash, menuVisible ? 1u : 2u);
+
+    if (!menuVisible) {
+        const auto phone = makeGameplayPhoneModel(state);
+
+        hashPhoneDisplayFloat(hash, displayState.brightness, 255.0f);
+        hashPhoneDisplayFloat(hash, displayState.screenTint.x, 255.0f);
+        hashPhoneDisplayFloat(hash, displayState.screenTint.y, 255.0f);
+        hashPhoneDisplayFloat(hash, displayState.screenTint.z, 255.0f);
+        hashPhoneDisplayFloat(hash, displayState.transitionProgress, 240.0f);
+
+        hashPhoneDisplayFloat(hash, phone.batteryFill, 100.0f);
+        hashPhoneDisplayValue(hash, phone.batteryPercent);
+        hashPhoneDisplayValue(hash, phone.lowBattery);
+        hashPhoneDisplayValue(hash, phone.storedSouls);
+        hashPhoneDisplayValue(hash, phone.soulCapacity);
+        hashPhoneDisplayValue(hash, phone.filledGoals);
+        hashPhoneDisplayValue(hash, phone.requiredGoals);
+        hashPhoneDisplayValue(hash, phone.roomIndex);
+        hashPhoneDisplayValue(hash, phone.tokens);
+        hashPhoneDisplayValue(hash, phone.unlockedMaterialMemories);
+        hashPhoneDisplayValue(hash, phone.supplementalActive);
+
+        if (phone.supplementalActive) {
+            hashPhoneDisplayFloat(hash, phone.supplementalFill, 100.0f);
+            hashPhoneDisplayValue(hash, phone.flowerStacks);
+        }
+
+        if (phone.storedSouls > 0) {
+            hashPhoneDisplayFloat(hash, state.vacuum.power, 240.0f);
+            hashPhoneDisplayFloat(hash, displayState.powerPulse, 100.0f);
+            hashPhoneDisplayFloat(hash, displayState.capturePulse, 100.0f);
+            hashPhoneDisplayFloat(hash, displayState.screenNoisePhase, 20.0f);
+        }
+
+        if (phone.storedSouls > 0 || phone.lowBattery)
+            hashPhoneDisplayValue(hash,
+                static_cast<std::uint64_t>(std::floor(state.time * 10.0f)));
+
+        return hash;
+    }
+
     hashPhoneDisplayValue(hash, codec && codec->open ? 1u : 0u);
     if (codec && codec->open) {
         hashPhoneDisplayValue(hash, static_cast<std::uint64_t>(codec->page));
