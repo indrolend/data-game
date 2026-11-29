@@ -1575,7 +1575,7 @@ void DesktopRenderer::drawCityStreet(const GameState& state,int tileIndex,room_e
 }
 
 void DesktopRenderer::drawFacetedRock(const room_environment::EnvironmentPropSpec& prop,int roomSeed,int roomIndex,int propIndex,float zOffset,const VisualColor& color,unsigned int texture,float textureWorldScale){
-    const auto mesh=faceted_rock::makeVisualMesh(prop,roomSeed,roomIndex,propIndex,zOffset);
+    const auto mesh=faceted_rock::makeMesh(prop,roomSeed,roomIndex,propIndex,zOffset);
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,texture);
     gradedColor(color.r,color.g,color.b);glBegin(GL_TRIANGLES);
     for(int i=0;i<mesh.vertexCount;++i){

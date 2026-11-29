@@ -14,12 +14,11 @@ namespace faceted_rock {
 constexpr int RingVertexCount=6;
 constexpr int TriangleCount=RingVertexCount*3;
 constexpr int VertexCount=TriangleCount*3;
-constexpr int VisualTriangleCount=RingVertexCount*5;
-constexpr int MeshCapacity=VisualTriangleCount*3;
+
 
 struct Mesh {
-    std::array<float,MeshCapacity*3> positions{};
-    std::array<float,MeshCapacity*3> normals{};
+    std::array<float,VertexCount*3> positions{};
+    std::array<float,VertexCount*3> normals{};
     int vertexCount=0;
 };
 
@@ -103,14 +102,6 @@ inline Mesh makeMesh(const room_environment::EnvironmentPropSpec& prop,
     };
     for(int i=0;i<RingVertexCount;++i){const int next=(i+1)%RingVertexCount;emit(base[i],shoulder[next],base[next]);emit(base[i],shoulder[i],shoulder[next]);emit(shoulder[i],crown,shoulder[next]);}
     return mesh;
-}
-
-// Keep presentation on the same authoritative surface used by physics and AI.
-// A previous presentation-only plateau extended above and beyond makeMesh(),
-// letting the player visibly enter the rock before reaching physical support.
-inline Mesh makeVisualMesh(const room_environment::EnvironmentPropSpec& prop,
-                           int roomSeed,int roomIndex,int propIndex,float zOffset=0.0f) {
-    return makeMesh(prop,roomSeed,roomIndex,propIndex,zOffset);
 }
 
 inline bool triangleWalkable(const Vec3& normal){return normal.y>=WalkableNormalY;}
