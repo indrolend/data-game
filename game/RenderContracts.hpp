@@ -10,8 +10,8 @@ namespace render_contract {
 
 enum class ShadingModel : unsigned char { Unlit, ColorGraded, NormalLit };
 enum class TextureId : unsigned char { None, FieldGrass, CityAsphalt };
-enum class ShadowQuality : unsigned char { Off, Cheap, MappedNormal, MappedPretty };
-enum class ShadowMode : unsigned char { Automatic, Off, Cheap, MappedNormal, MappedPretty };
+enum class ShadowQuality : unsigned char { Off, MappedLow, MappedNormal, MappedPretty };
+enum class ShadowMode : unsigned char { Automatic, Off, MappedLow, MappedNormal, MappedPretty };
 
 constexpr bool allowsMappedSceneShadows(bool started,bool dead,bool introActive,
     bool multiplayerEnabled,bool upgradeMenuActive,bool attractMode){
@@ -33,27 +33,27 @@ struct RuntimeShadowControl {
 
 constexpr ShadowQuality shadowQualityFor(int graphicsPreset,bool shadowsEnabled,bool directionalSupported){
     if(!shadowsEnabled)return ShadowQuality::Off;
-    if(!directionalSupported||graphicsPreset<=0)return ShadowQuality::Cheap;
+    if(!directionalSupported)return ShadowQuality::Off;
+    if(graphicsPreset<=0)return ShadowQuality::MappedLow;
     return graphicsPreset>=2?ShadowQuality::MappedPretty:ShadowQuality::MappedNormal;
 }
 
 constexpr ShadowQuality resolveShadowQuality(const RuntimeShadowControl& control,int graphicsPreset,bool shadowsEnabled,bool directionalSupported){
     switch(control.mode){
         case ShadowMode::Off:return ShadowQuality::Off;
-        case ShadowMode::Cheap:return ShadowQuality::Cheap;
+        case ShadowMode::MappedLow:return ShadowQuality::MappedLow;
         case ShadowMode::MappedNormal:return ShadowQuality::MappedNormal;
         case ShadowMode::MappedPretty:return ShadowQuality::MappedPretty;
         case ShadowMode::Automatic:break;
     }
     return shadowQualityFor(graphicsPreset,shadowsEnabled,directionalSupported);
 }
-constexpr bool usesProceduralGroundShadows(ShadowQuality quality){return quality==ShadowQuality::Cheap;}
 
 constexpr int shadowMapResolution(ShadowQuality quality){
-    return quality==ShadowQuality::MappedPretty?2048:(quality==ShadowQuality::MappedNormal?1024:0);
+    return quality==ShadowQuality::MappedPretty?2048:(quality==ShadowQuality::MappedNormal?1024:(quality==ShadowQuality::MappedLow?512:0));
 }
 constexpr float shadowCoverage(ShadowQuality quality){
-    return quality==ShadowQuality::MappedPretty?34.0f:(quality==ShadowQuality::MappedNormal?24.0f:0.0f);
+    return quality==ShadowQuality::MappedPretty?34.0f:(quality==ShadowQuality::MappedNormal?24.0f:(quality==ShadowQuality::MappedLow?24.0f:0.0f));
 }
 
 struct ResolvedSunState { Vec3 direction{};float daylight=0.0f;bool castsDirectionalShadows=false; };

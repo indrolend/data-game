@@ -135,11 +135,9 @@ private:
     mutable std::optional<std::array<int, 3>> roomPlanKey_;
     mutable bool shadowGeometryPass_ = false;
     mutable bool shadowReceiverPass_ = false;
-    mutable render_contract::ShadowQuality frameShadowQuality_ = render_contract::ShadowQuality::Off;
     mutable float shadowProjection_[16]{};
     mutable float shadowView_[16]{};
     mutable std::uint64_t shadowProjectionHash_ = 0;
-    mutable Vec3 frameSunDirection_{30.0f,60.0f,25.0f};
     mutable coastal_water::Simulation coastalWaterSimulation_{};
     mutable float coastalWaterTime_ = -1.0f;
     mutable int coastalWaterSeed_ = 0;

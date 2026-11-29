@@ -24,7 +24,7 @@ inline ShadowCommand parseShadowCommand(const std::string& input){
     if(words.size()==2&&words[0]=="shadow"&&words[1]=="reset"){result.kind=ShadowCommandKind::Reset;return result;}
     if(words.size()==3&&words[0]=="shadow"&&words[1]=="mode"){
         using render_contract::ShadowMode;
-        if(words[2]=="auto")result.mode=ShadowMode::Automatic;else if(words[2]=="off")result.mode=ShadowMode::Off;else if(words[2]=="cheap")result.mode=ShadowMode::Cheap;else if(words[2]=="normal")result.mode=ShadowMode::MappedNormal;else if(words[2]=="pretty")result.mode=ShadowMode::MappedPretty;else return result;
+        if(words[2]=="auto")result.mode=ShadowMode::Automatic;else if(words[2]=="off")result.mode=ShadowMode::Off;else if(words[2]=="low")result.mode=ShadowMode::MappedLow;else if(words[2]=="normal")result.mode=ShadowMode::MappedNormal;else if(words[2]=="pretty")result.mode=ShadowMode::MappedPretty;else return result;
         result.kind=ShadowCommandKind::Mode;return result;
     }
     if(words.size()==3&&words[0]=="shadow"&&words[1]=="strength"&&parseShadowFloat(words[2],result.first)){result.kind=ShadowCommandKind::Strength;return result;}
@@ -48,5 +48,5 @@ inline bool applyShadowCommand(render_contract::RuntimeShadowControl& control,co
         default:return false;
     }
 }
-inline const char* shadowModeName(render_contract::ShadowMode mode){using render_contract::ShadowMode;switch(mode){case ShadowMode::Automatic:return "auto";case ShadowMode::Off:return "off";case ShadowMode::Cheap:return "cheap";case ShadowMode::MappedNormal:return "normal";case ShadowMode::MappedPretty:return "pretty";}return "unknown";}
-inline const char* shadowQualityName(render_contract::ShadowQuality quality){using render_contract::ShadowQuality;switch(quality){case ShadowQuality::Off:return "off";case ShadowQuality::Cheap:return "cheap";case ShadowQuality::MappedNormal:return "mapped-normal";case ShadowQuality::MappedPretty:return "mapped-pretty";}return "unknown";}
+inline const char* shadowModeName(render_contract::ShadowMode mode){using render_contract::ShadowMode;switch(mode){case ShadowMode::Automatic:return "auto";case ShadowMode::Off:return "off";case ShadowMode::MappedLow:return "low";case ShadowMode::MappedNormal:return "normal";case ShadowMode::MappedPretty:return "pretty";}return "unknown";}
+inline const char* shadowQualityName(render_contract::ShadowQuality quality){using render_contract::ShadowQuality;switch(quality){case ShadowQuality::Off:return "off";case ShadowQuality::MappedLow:return "mapped-low";case ShadowQuality::MappedNormal:return "mapped-normal";case ShadowQuality::MappedPretty:return "mapped-pretty";}return "unknown";}
