@@ -2458,7 +2458,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     const auto requestedShadowQuality=shadowQuality;
     const bool mappedRequested=shadowQuality!=render_contract::ShadowQuality::Off;
     const float fixtureShadowTileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
-    auto localShadowSource=room_lighting::primaryLocalShadowSource(lightRig,fixtureShadowTileOrigin);
+    auto localShadowSource=room_lighting::primaryLocalShadowSource(lightRig,fixtureShadowTileOrigin,state.player.pos.z);
     if(localShadowSource.enabled&&((lightingControl_.localLightMask&(1u<<localShadowSource.lightIndex))==0||lightingControl_.localLightIntensity[static_cast<std::size_t>(localShadowSource.lightIndex)]<=0.001f))localShadowSource.enabled=false;
     const bool directionalShadow=mappedRequested&&resolvedSun.castsDirectionalShadows&&!menuPresentation&&renderShadowDepth(state,plan,lightingResponse,resolvedSun.direction,shadowQuality);
     const bool localFixtureShadow=mappedRequested&&!directionalShadow&&!menuPresentation&&renderLocalShadowDepth(state,plan,lightingResponse,localShadowSource,shadowQuality);

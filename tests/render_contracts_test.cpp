@@ -50,9 +50,15 @@ int main(){
         !sterileCorridorRig.localLights[0].visibleFixture||sterileCorridorRig.localLights[0].radius<=0.0f||sterileCorridorRig.localLights[0].fixtureSize.x<=0.0f){
         std::fputs("RENDER_CONTRACTS_FAIL room light source rig\n",stderr);return 1;
     }
-    const auto chamberShadow=primaryLocalShadowSource(sterileChamberRig,84.0f);
-    const auto corridorShadow=primaryLocalShadowSource(sterileCorridorRig,84.0f);
-    if(!chamberShadow.enabled||chamberShadow.lightIndex!=1||chamberShadow.worldPosition.z!=84.0f||chamberShadow.coverage!=sterileChamberRig.localLights[1].radius||corridorShadow.enabled){
+    const auto chamberShadow=primaryLocalShadowSource(sterileChamberRig,84.0f,76.0f);
+    const auto farCorridorShadow=primaryLocalShadowSource(sterileCorridorRig,84.0f,76.0f);
+    const auto nearCorridorShadow=primaryLocalShadowSource(sterileCorridorRig,84.0f,92.0f);
+    if(!chamberShadow.enabled||chamberShadow.lightIndex!=1||chamberShadow.worldPosition.z!=84.0f||
+       chamberShadow.coverage!=sterileChamberRig.localLights[1].radius||
+       !farCorridorShadow.enabled||farCorridorShadow.lightIndex!=0||farCorridorShadow.worldPosition.z!=76.0f||
+       !nearCorridorShadow.enabled||nearCorridorShadow.lightIndex!=1||nearCorridorShadow.worldPosition.z!=92.0f||
+       nearCorridorShadow.coverage!=sterileCorridorRig.localLights[1].radius||
+       primaryLocalShadowSource(fieldRig,84.0f,84.0f).enabled){
         std::fputs("RENDER_CONTRACTS_FAIL local fixture shadow source\n",stderr);return 1;
     }
     static_assert(FieldOpenGround.texture==TextureId::FieldGrass&&FieldOpenGround.textureWorldScale==6.4f);

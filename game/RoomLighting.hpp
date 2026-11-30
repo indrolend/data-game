@@ -55,12 +55,17 @@ struct LocalShadowSource {
     float coverage=0.0f;
 };
 
-// Sterile chambers deliberately pay for one stable local shadow projection,
-// not one map per fixture. The selected source is derived from the same rig
-// that owns the visible fixture and fixed-function light position.
-inline LocalShadowSource primaryLocalShadowSource(const RoomLightRig& rig,float tileOrigin){
-    if(rig.primarySource!=PrimaryLightSource::CeilingFixtures||rig.localLightCount!=3)return {};
-    const int index=rig.localLightCount/2;
+// Keep one local shadow map. Chambers use the center fixture and corridors
+// use the closer of their two fixtures along the traversal axis.
+inline LocalShadowSource primaryLocalShadowSource(const RoomLightRig& rig,float tileOrigin,float playerWorldZ){
+    if(rig.primarySource!=PrimaryLightSource::CeilingFixtures||
+       (rig.localLightCount!=2&&rig.localLightCount!=3))return {};
+    int index=1;
+    if(rig.localLightCount==2){
+        const float playerLocalZ=playerWorldZ-tileOrigin;
+        const float midpoint=(rig.localLights[0].localPosition.z+rig.localLights[1].localPosition.z)*0.5f;
+        index=playerLocalZ<midpoint?0:1;
+    }
     const auto& source=rig.localLights[static_cast<std::size_t>(index)];
     return {source.visibleFixture,index,{source.localPosition.x,source.localPosition.y,tileOrigin+source.localPosition.z},source.radius};
 }
