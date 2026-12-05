@@ -692,6 +692,7 @@ void activateMenuSelection(GLFWwindow* window,HostState& host) {
         auto& settings=state.localSettings;
         const PhoneMenuElement row=selectedPhoneElement(state);
         if(row.action==PhoneMenuAction::Resume){setMouseCaptured(window,host,true);}
+        else if(row.action==PhoneMenuAction::Settings)pushMenuPage(host,LocalMenuPage::Settings);
         else if(row.action==PhoneMenuAction::Controls)pushMenuPage(host,LocalMenuPage::Controls);
         else if(row.action==PhoneMenuAction::Audio)pushMenuPage(host,LocalMenuPage::Audio);
         else if(row.action==PhoneMenuAction::Graphics)pushMenuPage(host,LocalMenuPage::Graphics);
@@ -1108,7 +1109,7 @@ void codecCharacterCallback(GLFWwindow* window,unsigned int codepoint){
     host->codec.input.push_back(static_cast<char>(codepoint));
 }
 
-void keyCallback(GLFWwindow* window, int key, int, int action, int) {
+void dispatchKey(GLFWwindow* window, int key, int action, double menuTime) {
     HostState* host = stateFor(window);
     if (!host) return;
     if(key==GLFW_KEY_F12&&action==GLFW_PRESS){host->liveCaptureRequested=true;return;}
@@ -1232,7 +1233,7 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int) {
             if(action==GLFW_RELEASE){dbmenu::resetMenuRepeat(host->keyboardVerticalMenuRepeat);return;}
             if(action!=GLFW_PRESS&&action!=GLFW_REPEAT)return;
             const int direction=down?1:-1;
-            if(!dbmenu::menuRepeatMove(host->keyboardVerticalMenuRepeat,direction,glfwGetTime()))return;
+            if(!dbmenu::menuRepeatMove(host->keyboardVerticalMenuRepeat,direction,menuTime))return;
             const int current=host->game.state().hud.menuSelection;
             setMenuSelection(*host,current+direction);
             return;
@@ -1345,6 +1346,10 @@ void cursorCallback(GLFWwindow* window, double x, double y) {
     host->lookY += y - host->lastMouseY;
     host->lastMouseX = x;
     host->lastMouseY = y;
+}
+
+void keyCallback(GLFWwindow* window, int key, int, int action, int) {
+    dispatchKey(window,key,action,glfwGetTime());
 }
 
 void scrollCallback(GLFWwindow* window,double,double yOffset){
@@ -2019,20 +2024,24 @@ const char* agentEnemyBehaviorName(gameplay::EnemyBehaviorMode mode){
 }
 
 int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::path& framePath,int width,int height){
-    std::uint64_t tick=0;
-    const auto observe=[&](){
-        host.renderer.draw(host.game.state());glFinish();
-        const bool captured=captureFramebuffer(framePath,width,height);
+    std::uint64_t tick=0,menuRevision=0;
+    const auto observe=[&](bool render=true){
+        if(render){host.renderer.draw(host.game.state());glFinish();}
+        const bool captured=render&&captureFramebuffer(framePath,width,height);
         auto observationFramePath=framePath;
         if(captured){
             char tickSuffix[40]{};
-            std::snprintf(tickSuffix,sizeof(tickSuffix),"-tick-%06llu",static_cast<unsigned long long>(tick));
+            if(menuRevision)
+                std::snprintf(tickSuffix,sizeof(tickSuffix),"-tick-%06llu-menu-%llu",
+                    static_cast<unsigned long long>(tick),static_cast<unsigned long long>(menuRevision));
+            else
+                std::snprintf(tickSuffix,sizeof(tickSuffix),"-tick-%06llu",static_cast<unsigned long long>(tick));
             observationFramePath=framePath.parent_path()/(framePath.stem().string()+tickSuffix+framePath.extension().string());
             std::error_code copyError;
             std::filesystem::copy_file(framePath,observationFramePath,std::filesystem::copy_options::overwrite_existing,copyError);
             if(copyError)observationFramePath=framePath;
         }
-        glfwSwapBuffers(window);glfwPollEvents();
+        if(render){glfwSwapBuffers(window);glfwPollEvents();}
         const auto& state=host.game.state();
         int enemyIndex=-1;
         float nearestEnemyDistance=std::numeric_limits<float>::max();
@@ -2093,6 +2102,19 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
                 feet.leftContact,feet.rightContact,feet.leftLoad,feet.rightLoad,feet.recoveryUrgency,
                 body.disruption,body.supportContact,body.fallen?1:0,enemy.walkTarget.x,enemy.walkTarget.y,enemy.walkTarget.z);
         }
+        const auto selected=selectedPhoneElement(state);
+        std::printf("AGENT_MENU tick=%llu paused=%d page=%d selection=%d count=%d action=%d graphics=%d shadows=%d close_requested=%d\n",
+            static_cast<unsigned long long>(tick),state.uiPaused?1:0,static_cast<int>(state.localSettings.menuPage),
+            state.hud.menuSelection,menuItemCount(state),static_cast<int>(selected.action),
+            state.localSettings.graphicsPreset,state.localSettings.shadows?1:0,glfwWindowShouldClose(window));
+        if(menuItemCount(state)>0){
+            const auto layout=makePhoneDisplayMenuLayout(state);
+            if(const auto* row=phoneDisplayRowForSelection(layout,state.hud.menuSelection))
+                std::printf("AGENT_MENU_LAYOUT tick=%llu canvas=%d,%d visual=%.3f,%.3f,%.3f,%.3f hit=%.3f,%.3f,%.3f,%.3f scroll=%.3f visible=%d\n",
+                    static_cast<unsigned long long>(tick),layout.logicalW,layout.logicalH,
+                    row->visual.x,row->visual.y,row->visual.w,row->visual.h,
+                    row->hit.x,row->hit.y,row->hit.w,row->hit.h,layout.scrollOffset,row->visible?1:0);
+        }
         std::fflush(stdout);return captured;
     };
     std::printf("AGENT_PLAYTEST_READY schema=%d fixed_dt=%.9f max_step_frames=%d persistent_save=DISABLED\n",
@@ -2104,13 +2126,44 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
         if(command.kind==agent_playtest::CommandKind::Invalid){std::printf("AGENT_PLAYTEST_ERROR reason=%s\n",command.error.c_str());std::fflush(stdout);continue;}
         if(command.kind==agent_playtest::CommandKind::Quit){std::printf("AGENT_PLAYTEST_QUIT tick=%llu\n",static_cast<unsigned long long>(tick));std::fflush(stdout);return 0;}
         if(command.kind==agent_playtest::CommandKind::Observe){observe();continue;}
-        if(command.kind==agent_playtest::CommandKind::Reset){host.game.reset();tick=0;observe();continue;}
+        if(command.kind==agent_playtest::CommandKind::State){observe(false);continue;}
+        if(command.kind==agent_playtest::CommandKind::Menu){
+            using agent_playtest::MenuInput;
+            const auto input=command.menu;
+            const auto action=selectedPhoneAction(host.game.state());
+            if(input==MenuInput::Confirm&&(action==PhoneMenuAction::Online||
+                action==PhoneMenuAction::Host||action==PhoneMenuAction::Join)){
+                std::printf("AGENT_PLAYTEST_ERROR reason=network_menu_unavailable\n");
+                std::fflush(stdout);
+                continue;
+            }
+            if(input!=MenuInput::Back&&menuItemCount(host.game.state())==0){
+                std::printf("AGENT_PLAYTEST_ERROR reason=menu_inactive\n");
+                std::fflush(stdout);
+                continue;
+            }
+            ++menuRevision;
+            if(input==MenuInput::ScrollUp||input==MenuInput::ScrollDown){
+                scrollCallback(window,0.0,input==MenuInput::ScrollUp?1.0:-1.0);
+            }else{
+                const int key=input==MenuInput::Up?GLFW_KEY_UP:input==MenuInput::Down?GLFW_KEY_DOWN:
+                    input==MenuInput::Left?GLFW_KEY_LEFT:input==MenuInput::Right?GLFW_KEY_RIGHT:
+                    input==MenuInput::Confirm?GLFW_KEY_ENTER:GLFW_KEY_ESCAPE;
+                for(int frame=0;frame<command.menuFrames;++frame)
+                    dispatchKey(window,key,frame==0?GLFW_PRESS:GLFW_REPEAT,frame*SIMULATION_STEP_SECONDS);
+                dispatchKey(window,key,GLFW_RELEASE,command.menuFrames*SIMULATION_STEP_SECONDS);
+            }
+            observe(false);
+            if(glfwWindowShouldClose(window))return 0;
+            continue;
+        }
+        if(command.kind==agent_playtest::CommandKind::Reset){host.game.reset();tick=0;menuRevision=0;dbmenu::resetMenuRepeat(host.keyboardVerticalMenuRepeat);observe();continue;}
         for(int frame=0;frame<command.step.frames;++frame){
             host.game.setTouchControls(command.step.moveX,command.step.moveZ,frame==0?command.step.lookX:0.0f,frame==0?command.step.lookY:0.0f,
                 command.step.vacuum,command.step.sprint,frame==0&&command.step.jump,frame==0&&command.step.melee,frame==0&&command.step.shoot,frame==0&&command.step.camera);
             host.game.update(static_cast<float>(SIMULATION_STEP_SECONDS));++tick;
         }
-        observe();
+        observe(command.step.capture);
     }
     std::printf("AGENT_PLAYTEST_EOF tick=%llu\n",static_cast<unsigned long long>(tick));std::fflush(stdout);return 0;
 }

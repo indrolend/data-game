@@ -2607,7 +2607,7 @@ void Game::updatePlayer(float dt) {
         const float support=supportSample.height;
         if (supportSample.available&&p.pos.y <= support) {
             const float impactSpeed=std::max(0.0f,-p.jumpVel);
-            p.pos.y = support; p.jumpVel = 0; p.grounded = true; p.coyoteTimer = COYOTE_TIME; p.airJumpsRemaining = 1;adoptSupportIdentity(p,getPlayerSupport(p.pos.x,p.pos.z));
+            p.pos.y = support; p.jumpVel = 0; p.grounded = true; p.coyoteTimer = COYOTE_TIME; p.airJumpsRemaining = 1;adoptSupportIdentity(p,supportSample);
             state_.phonePose.doubleJumpTimer = 0.0f;
             if(lunge.airLungeLandingPending)finishAirLungeLanding(impactSpeed);
             else beginLandingSkid(impactSpeed);
@@ -2626,7 +2626,7 @@ void Game::updatePlayer(float dt) {
         if (!supportAfterSample.available||p.pos.y > supportAfter + 0.12f) p.grounded = false; else {p.pos.y = supportAfter;adoptSupportIdentity(p,supportAfterSample);}
     } else if (!caughtLedge&&supportAfterSample.available&&p.jumpVel <= 0 && p.pos.y <= supportAfter) {
         const float impactSpeed=std::max(0.0f,-p.jumpVel);
-        p.pos.y = supportAfter; p.jumpVel = 0; p.grounded = true; p.coyoteTimer = COYOTE_TIME; p.airJumpsRemaining = 1;adoptSupportIdentity(p,getPlayerSupport(p.pos.x,p.pos.z));
+        p.pos.y = supportAfter; p.jumpVel = 0; p.grounded = true; p.coyoteTimer = COYOTE_TIME; p.airJumpsRemaining = 1;adoptSupportIdentity(p,supportAfterSample);
         state_.phonePose.doubleJumpTimer = 0.0f;
         if(lunge.airLungeLandingPending)finishAirLungeLanding(impactSpeed);
         else beginLandingSkid(impactSpeed);

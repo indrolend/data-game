@@ -12,6 +12,12 @@ int main() {
     const bool controls = parseCommand("observe").kind == CommandKind::Observe
         && parseCommand("reset").kind == CommandKind::Reset
         && parseCommand("quit").kind == CommandKind::Quit;
+    const auto hold = parseCommand("menu down 28");
+    const bool menu = hold.kind == CommandKind::Menu && hold.menu == MenuInput::Down
+        && hold.menuFrames == 28 && parseCommand("menu scroll-up").menu == MenuInput::ScrollUp
+        && parseCommand("state").kind == CommandKind::State
+        && !parseCommand("step capture=off").step.capture
+        && parseCommand("step").step.capture;
     const bool schema = SchemaVersion == 4;
     const bool rejected = parseCommand("step frames=0").kind == CommandKind::Invalid
         && parseCommand("step frames=121").kind == CommandKind::Invalid
@@ -21,8 +27,12 @@ int main() {
         && parseCommand("step frames=1 frames=2").kind == CommandKind::Invalid
         && parseCommand("step shell=whoami").kind == CommandKind::Invalid
         && parseCommand(std::string(MaximumCommandBytes + 1, 'x')).kind == CommandKind::Invalid
-        && parseCommand("observe now").kind == CommandKind::Invalid;
-    if (!accepted || !controls || !rejected || !schema) {
+        && parseCommand("observe now").kind == CommandKind::Invalid
+        && parseCommand("menu up 121").kind == CommandKind::Invalid
+        && parseCommand("menu down 1.5").kind == CommandKind::Invalid
+        && parseCommand("menu confirm 2").kind == CommandKind::Invalid
+        && parseCommand("menu back extra").kind == CommandKind::Invalid;
+    if (!accepted || !controls || !menu || !rejected || !schema) {
         std::fprintf(stderr, "AGENT_PLAYTEST_PROTOCOL_FAIL\n");
         return 1;
     }
