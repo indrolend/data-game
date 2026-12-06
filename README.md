@@ -33,12 +33,22 @@ The last command assumes a multi-configuration Windows build. For other generato
 
 The script supports status, configure, build, test, smoke and evidence. Evidence scenarios include enemy-obstruction, lighting-comparison and soul-lifecycle. Generated evidence and builds live under artifacts/. Each invocation reports the source revision and dirty state.
 
+Native replay checks run without opening the renderer. After building the Release targets, use CTest to run the reference loop, causal intervention, and checkpoint continuation checks:
+
+```powershell
+ctest --test-dir ".\artifacts\build\$revision-Release" -C Release -R '^DataEngine(Reference|CausalExperiment|Checkpoint)Test$' --output-on-failure
+```
+
+Confirm CTest ran all three named fixtures. Use `--no-tests=error` with CTest 3.26 or newer to make an empty selection fail. See the [capability index](docs/agent-capabilities.md) for the supported observation and evidence interfaces.
+
 For developer-console builds, configure CMake with DB_ENABLE_DEVELOPER_CONSOLE=ON and DB_STOREFRONT_RELEASE=OFF. The grave accent key opens the console. See [development workflows](TIPSANDTRICKS.md) for lighting, shadows, room fixtures and deterministic captures.
 
 ## Source layout
 
 - [game/](game/) — authoritative gameplay simulation.
 - [desktop/](desktop/) — native application and rendering.
+- [engine/](engine/) — deterministic command, observation, and checkpoint interfaces over the native simulation.
+- [tests/](tests/) — native behavioral and integration fixtures.
 - [CMakeLists.txt](CMakeLists.txt) — native build and test configuration.
 - [Invoke-DataGame.ps1](Invoke-DataGame.ps1) — development entry point.
 - [AGENTS.md](AGENTS.md) — development execution contract.
