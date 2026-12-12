@@ -11,7 +11,7 @@ inline constexpr int SchemaVersion = 4;
 inline constexpr int MaximumStepFrames = 120;
 inline constexpr std::size_t MaximumCommandBytes = 1024;
 
-enum class CommandKind : unsigned char { Invalid, Observe, State, Step, Reset, Quit, Menu };
+enum class CommandKind : unsigned char { Invalid, Observe, State, Step, Reset, Quit, Menu, Key };
 
 struct StepInput {
     int frames = 1;
@@ -35,6 +35,8 @@ struct Command {
     StepInput step{};
     MenuInput menu = MenuInput::Confirm;
     int menuFrames = 1;
+    std::string key;
+    std::string keyAction;
     std::string error;
 };
 
@@ -67,6 +69,23 @@ inline Command parseCommand(const std::string& line) {
         result.kind = verb == "observe" ? CommandKind::Observe
             : verb == "state" ? CommandKind::State
             : (verb == "reset" ? CommandKind::Reset : CommandKind::Quit);
+        return result;
+    }
+    if (verb == "key") {
+        static const std::unordered_set<std::string> keys{
+            "grave", "escape", "tab", "enter",
+            "up", "down", "left", "right"
+        };
+        if (!(stream >> result.key >> result.keyAction) ||
+            !keys.count(result.key) ||
+            (result.keyAction != "press" &&
+             result.keyAction != "repeat" &&
+             result.keyAction != "release") ||
+            (stream >> trailing)) {
+            result.error = "invalid_key_input";
+            return result;
+        }
+        result.kind = CommandKind::Key;
         return result;
     }
     if (verb == "menu") {

@@ -1002,9 +1002,9 @@ void setDeveloperCodecOpen(GLFWwindow* window,HostState& host,bool open){
         if(host.game.state().multiplayer.enabled)return;
         host.codecPreviousPaused=host.game.state().uiPaused;host.codecPreviousMouseCaptured=host.mouseCaptured;
         host.game.clearInputState();host.lookX=host.lookY=0.0;host.haveMouse=false;host.mouseCaptured=false;
-        glfwSetInputMode(window,GLFW_CURSOR,GLFW_CURSOR_NORMAL);host.game.setUiPaused(true);host.codec.open=true;host.codec.actionFocus=false;
+        glfwSetInputMode(window,GLFW_CURSOR,GLFW_CURSOR_NORMAL);host.codec.open=true;host.codec.actionFocus=false;
         host.codec.page=DeveloperCodecState::Page::Root;
-        host.codec.selection=0;host.codec.menuScroll=0.0f;host.codec.consoleFocused=false;
+        host.codec.selection=0;host.codec.menuScroll=0.0f;host.codec.consoleFocused=true;
         if(host.codec.outputCount==0){host.codec.write("READY / ACTION DECK ACTIVE");host.codec.write("ARROWS + ENTER / TAB FOR COMMAND");}
     }else{
         host.game.clearInputState();host.codec.open=false;host.mouseCaptured=host.codecPreviousMouseCaptured;
@@ -1118,108 +1118,35 @@ void dispatchKey(GLFWwindow* window, int key, int action, double menuTime) {
 #if DB_ENABLE_DEVELOPER_CONSOLE
     if(key==GLFW_KEY_GRAVE_ACCENT&&action==GLFW_PRESS){setDeveloperCodecOpen(window,*host,!host->codec.open);return;}
 #endif
-    if(host->codec.open){
-        if(action==GLFW_RELEASE){
-            if(key==GLFW_KEY_UP||key==GLFW_KEY_DOWN||key==GLFW_KEY_W||key==GLFW_KEY_S)dbmenu::resetMenuRepeat(host->developerVerticalMenuRepeat);
-            return;
-        }
+
+if(host->codec.open){
         if(action!=GLFW_PRESS&&action!=GLFW_REPEAT)return;
+        auto& codec=host->codec;
+        codec.consoleFocused=true;
+        if(key==GLFW_KEY_ESCAPE){
+            setDeveloperCodecOpen(window,*host,false);return;
+        }
         if(key==GLFW_KEY_TAB&&action==GLFW_PRESS){
-            host->codec.consoleFocused=!host->codec.consoleFocused;
-            return;
+            codec.actionFocus=!codec.actionFocus;return;
         }
-        if(!host->codec.consoleFocused){
-            auto& codec=host->codec;
-            if(key==GLFW_KEY_ESCAPE&&action==GLFW_PRESS){
-                if(codec.page!=DeveloperCodecState::Page::Root){
-                    codec.page=DeveloperCodecState::Page::Root;
-                    codec.selection=0;
-                    codec.menuScroll=0.0f;
-                }else setDeveloperCodecOpen(window,*host,false);
-                return;
-            }
-            const bool developerUp=key==GLFW_KEY_UP||key==GLFW_KEY_W;
-            const bool developerDown=key==GLFW_KEY_DOWN||key==GLFW_KEY_S;
-            if((developerUp||developerDown)&&
-               (action==GLFW_PRESS||action==GLFW_REPEAT)){
-                const int direction=developerDown?1:-1;
-                if(dbmenu::menuRepeatMove(host->developerVerticalMenuRepeat,
-                                           direction,glfwGetTime()))
-                    moveDeveloperSelection(codec,direction);
-                return;
-            }
+        if(codec.actionFocus){
+            const int count=static_cast<int>(DeveloperCodecQuickActions.size());
+            int delta=0;
+            if(key==GLFW_KEY_UP)delta=-2;
+            if(key==GLFW_KEY_DOWN)delta=2;
+            if(key==GLFW_KEY_LEFT)delta=-1;
+            if(key==GLFW_KEY_RIGHT)delta=1;
+            if(delta)codec.quickActionSelection=moveDeveloperCodecQuickSelection(
+                codec.quickActionSelection,
+                delta==1?1:delta==-1?-1:0,
+                delta==2?1:delta==-2?-1:0);
             if(key==GLFW_KEY_ENTER&&action==GLFW_PRESS){
-                const DeveloperMenuAction menuAction=developerMenuEntry(codec.page,codec.selection).action;
-                DeveloperCodecState::Page targetPage=codec.page;
-                std::string command;
-                bool showResult=false;
-                switch(menuAction){
-                    case DeveloperMenuAction::OpenStatus:targetPage=DeveloperCodecState::Page::Status;break;
-                    case DeveloperMenuAction::OpenRendering:targetPage=DeveloperCodecState::Page::Rendering;break;
-                    case DeveloperMenuAction::OpenEnvironment:targetPage=DeveloperCodecState::Page::Environment;break;
-                    case DeveloperMenuAction::OpenPlaytest:targetPage=DeveloperCodecState::Page::Playtest;break;
-                    case DeveloperMenuAction::OpenConsole:codec.consoleFocused=true;return;
-                    case DeveloperMenuAction::Back:targetPage=DeveloperCodecState::Page::Root;break;
-                    case DeveloperMenuAction::StateShow:command="state";showResult=true;break;
-                    case DeveloperMenuAction::CollidersToggle:command="colliders toggle";break;
-                    case DeveloperMenuAction::BatteryFull:command="battery full";break;
-                    case DeveloperMenuAction::SoulSpawn:command="soul spawn";break;
-                    case DeveloperMenuAction::EnemiesToggle:command="enemies toggle";break;
-                    case DeveloperMenuAction::ShadowModeCycle:{
-                        const auto mode=host->renderer.shadowControl().mode;
-                        const char* next=
-                            mode==render_contract::ShadowMode::Automatic?"off":
-                            mode==render_contract::ShadowMode::Off?"cheap":
-                            mode==render_contract::ShadowMode::Cheap?"normal":
-                            mode==render_contract::ShadowMode::MappedNormal?"pretty":"auto";
-                        command=std::string("shadow mode ")+next;
-                        break;
-                    }
-                    case DeveloperMenuAction::ShadowDepthMapToggle:
-                        command=host->renderer.shadowControl().showDepthMap?"shadow depth-map off":"shadow depth-map on";break;
-                    case DeveloperMenuAction::ShadowGeometryToggle:
-                        command=host->renderer.shadowControl().geometryOnly?"shadow geometry off":"shadow geometry on";break;
-                    case DeveloperMenuAction::LightingShow:command="lighting show";showResult=true;break;
-                    case DeveloperMenuAction::ShadowShow:command="shadow show";showResult=true;break;
-                    case DeveloperMenuAction::ShadowReset:command="shadow reset";break;
-                    case DeveloperMenuAction::LightingReset:command="lighting reset";break;
-                    case DeveloperMenuAction::EnvironmentShow:command="environment show";showResult=true;break;
-                    case DeveloperMenuAction::EnvironmentCatalog:command="environment catalog";showResult=true;break;
-                    case DeveloperMenuAction::RoomNext:command="room next";break;
-                    case DeveloperMenuAction::RoomReroll:command="room reroll";break;
-                    case DeveloperMenuAction::PlaytestRally:command="playtest rally";break;
-                    case DeveloperMenuAction::PlaytestTraversal:command="playtest traversal";break;
-                    case DeveloperMenuAction::PlaytestRooms:command="playtest rooms";break;
-                    case DeveloperMenuAction::CaptureFrame:command="capture frame";break;
-                    case DeveloperMenuAction::PlaytestSlope:command="playtest slope";break;
-                    case DeveloperMenuAction::PlaytestField:command="playtest field";break;
-                    case DeveloperMenuAction::PlaytestTv:command="playtest tv";break;
-                    case DeveloperMenuAction::PlaytestTvEnter:command="playtest tv-enter";break;
-                    case DeveloperMenuAction::None:return;
-                }
-                if(targetPage!=codec.page){
-                    codec.page=targetPage;
-                    codec.selection=0;
-                    codec.menuScroll=0.0f;
-                }else if(!command.empty()){
-                    codec.input=command;
-                    executeDeveloperCodec(*host);
-                    codec.consoleFocused=showResult;
-                }
-                return;
+                codec.input=DeveloperCodecQuickActions[codec.quickActionSelection].command;
+                executeDeveloperCodec(*host);
             }
-            return;
-        }
-        if(key==GLFW_KEY_ESCAPE){host->codec.consoleFocused=false;return;}
-        if(key==GLFW_KEY_ENTER){executeDeveloperCodec(*host);return;}
-        if(key==GLFW_KEY_BACKSPACE){if(!host->codec.input.empty())host->codec.input.pop_back();return;}
-        if(key==GLFW_KEY_UP&&host->codec.historyCount>0){host->codec.historyCursor=std::max(0,host->codec.historyCursor-1);host->codec.input=host->codec.history[host->codec.historyCursor];return;}
-        if(key==GLFW_KEY_DOWN&&host->codec.historyCount>0){host->codec.historyCursor=std::min(host->codec.historyCount,host->codec.historyCursor+1);host->codec.input=host->codec.historyCursor==host->codec.historyCount?"":host->codec.history[host->codec.historyCursor];return;}
-        if(host->playtestPolicy.automation&&host->codec.input.size()<96){
-            if(key>=GLFW_KEY_A&&key<=GLFW_KEY_Z){host->codec.input.push_back(static_cast<char>('a'+key-GLFW_KEY_A));return;}
-            if(key>=GLFW_KEY_0&&key<=GLFW_KEY_9){host->codec.input.push_back(static_cast<char>('0'+key-GLFW_KEY_0));return;}
-            if(key==GLFW_KEY_SPACE){host->codec.input.push_back(' ');return;}
-            if(key==GLFW_KEY_MINUS){host->codec.input.push_back('-');return;}
+        }else{
+            if(key==GLFW_KEY_ENTER&&action==GLFW_PRESS)executeDeveloperCodec(*host);
+            if(key==GLFW_KEY_BACKSPACE&&!codec.input.empty())codec.input.pop_back();
         }
         return;
     }
@@ -1311,20 +1238,15 @@ void dispatchKey(GLFWwindow* window, int key, int action, double menuTime) {
 void cursorCallback(GLFWwindow* window, double x, double y) {
     HostState* host = stateFor(window);
     if (!host) return;
-    if(host->codec.open){
-        auto& codec=host->codec;
-        if(codec.consoleFocused)return;
 
-        const int hovered=menuItemAt(window,*host,x,y,&codec);
-        if(hovered>=0&&hovered!=codec.selection){
-            codec.selection=hovered;
-            const auto layout=makePhoneDisplayMenuLayout(
-                makeDeveloperPhonePage(codec),codec.menuScroll);
-            codec.menuScroll=phoneDisplayScrollForSelection(layout,hovered);
-            touchpadHapticPulse(
-                TouchpadHapticNavigate,
-                host->game.state().localSettings.controllerVibration);
-        }
+if(host->codec.open){
+        int ww=0,wh=0;
+        glfwGetWindowSize(window,&ww,&wh);
+        if(ww<=0||wh<=0)return;
+        const double s=DeveloperDeckLayout::scale(ww,wh);
+        host->codec.hoveredAction=DeveloperDeckLayout::hit(
+            (x-(ww-DeveloperDeckLayout::width*s)*0.5)/s,
+            (y-(wh-DeveloperDeckLayout::height*s)*0.5)/s);
         return;
     }
     if(!host->mouseCaptured){const int hovered=menuItemAt(window,*host,x,y);if(hovered>=0){const int before=host->game.state().hud.menuSelection;setMenuSelection(*host,hovered);if(before!=host->game.state().hud.menuSelection)touchpadHapticPulse(TouchpadHapticNavigate,host->game.state().localSettings.controllerVibration);}return;}
@@ -1375,28 +1297,33 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int) {
     HostState* host = stateFor(window);
     if (!host || action != GLFW_PRESS) return;
     if(host->codec.open){
+    int ww=0,wh=0;
+    glfwGetWindowSize(window,&ww,&wh);
+    if(ww<=0||wh<=0)return;
+    double px=0,py=0;
+    glfwGetCursorPos(window,&px,&py);
+    const double scale=DeveloperDeckLayout::scale(ww,wh);
+    const double x=(px-(ww-1120.0*scale)*0.5)/scale;
+    const double y=(py-(wh-610.0*scale)*0.5)/scale;
+
+
         auto& codec=host->codec;
-        if(codec.consoleFocused)return;
-
-        const auto pointerAction=dbmenu::pointerAction(
-            button,GLFW_MOUSE_BUTTON_LEFT,GLFW_MOUSE_BUTTON_RIGHT);
-
-        if(pointerAction==dbmenu::PointerAction::Back){
-            keyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
-            return;
+        if(button==GLFW_MOUSE_BUTTON_RIGHT||
+           x<0||x>1120||y<0||y>610){
+            setDeveloperCodecOpen(window,*host,false);return;
         }
-
-        if(pointerAction==dbmenu::PointerAction::Activate){
-            double x=0,y=0;
-            glfwGetCursorPos(window,&x,&y);
-            const int hovered=menuItemAt(window,*host,x,y,&codec);
-
-            if(hovered>=0){
-                codec.selection=hovered;
-                const auto layout=makePhoneDisplayMenuLayout(
-                    makeDeveloperPhonePage(codec),codec.menuScroll);
-                codec.menuScroll=phoneDisplayScrollForSelection(layout,hovered);
-                keyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+        if(button!=GLFW_MOUSE_BUTTON_LEFT)return;
+        if(y>=562){
+            codec.actionFocus=false;return;
+        }
+        const int i=DeveloperDeckLayout::hit(x,y);
+        {
+            if(i>=0){
+                codec.actionFocus=true;
+                codec.quickActionSelection=i;
+                codec.input=DeveloperCodecQuickActions[i].command;
+                executeDeveloperCodec(*host);
+                return;
             }
         }
         return;
@@ -2089,6 +2016,14 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
                     row->visual.x,row->visual.y,row->visual.w,row->visual.h,
                     row->hit.x,row->hit.y,row->hit.w,row->hit.h,layout.scrollOffset,row->visible?1:0);
         }
+        std::printf("AGENT_CODEC tick=%llu open=%d paused=%d focus=%d selection=%d captured=%d frame=%d\n",
+            static_cast<unsigned long long>(tick),
+            host.codec.open?1:0,
+            host.game.state().uiPaused?1:0,
+            host.codec.actionFocus?1:0,
+            host.codec.quickActionSelection,
+            host.mouseCaptured?1:0,
+            host.game.state().frame);
         std::fflush(stdout);return captured;
     };
     std::printf("AGENT_PLAYTEST_READY schema=%d fixed_dt=%.9f max_step_frames=%d persistent_save=DISABLED\n",
@@ -2101,6 +2036,26 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
         if(command.kind==agent_playtest::CommandKind::Quit){std::printf("AGENT_PLAYTEST_QUIT tick=%llu\n",static_cast<unsigned long long>(tick));std::fflush(stdout);return 0;}
         if(command.kind==agent_playtest::CommandKind::Observe){observe();continue;}
         if(command.kind==agent_playtest::CommandKind::State){observe(false);continue;}
+        if(command.kind==agent_playtest::CommandKind::Key){
+            const auto& k=command.key;
+            const int key=k=="grave"?GLFW_KEY_GRAVE_ACCENT:
+                k=="escape"?GLFW_KEY_ESCAPE:
+                k=="tab"?GLFW_KEY_TAB:
+                k=="enter"?GLFW_KEY_ENTER:
+                k=="up"?GLFW_KEY_UP:
+                k=="down"?GLFW_KEY_DOWN:
+                k=="left"?GLFW_KEY_LEFT:GLFW_KEY_RIGHT;
+            const int action=command.keyAction=="press"?GLFW_PRESS:
+                command.keyAction=="repeat"?GLFW_REPEAT:GLFW_RELEASE;
+            if(key!=GLFW_KEY_GRAVE_ACCENT&&!host.codec.open){
+                std::printf("AGENT_PLAYTEST_ERROR reason=codec_inactive\n");
+                std::fflush(stdout);
+                continue;
+            }
+            dispatchKey(window,key,action,tick*SIMULATION_STEP_SECONDS);
+            observe(false);
+            continue;
+        }
         if(command.kind==agent_playtest::CommandKind::Menu){
             using agent_playtest::MenuInput;
             const auto input=command.menu;
@@ -3411,7 +3366,7 @@ int main(int argc, char** argv) {
             renderState.camera.verticalFovDegrees=44.0f;
             renderState.camera.firstPerson=false;
         }
-        if(host.codec.open&&!host.codec.consoleFocused)applyDeveloperMenuCamera(renderState);
+
         const auto renderBegin=std::chrono::steady_clock::now();
         host.renderer.draw(renderState,&host.codec);
         if(host.liveCaptureRequested){

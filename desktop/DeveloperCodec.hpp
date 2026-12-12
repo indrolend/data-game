@@ -43,6 +43,24 @@ inline int moveDeveloperCodecQuickSelection(int current,int horizontal,int verti
     return nextRow*2+column;
 }
 
+
+struct DeveloperDeckLayout {
+    static constexpr float width=1120, height=610;
+    static constexpr float columnW=(width*0.58f-36)/2;
+    static float scale(float w,float h){
+        return std::min(w/width,h/height)*0.94f;
+    }
+    static float actionX(int i){return 16+(i%2)*(columnW+8);}
+    static float actionY(int i){return 105+(i/2)*39;}
+    static constexpr float actionH=33;
+    static int hit(double x,double y){
+        for(int i=0;i<static_cast<int>(DeveloperCodecQuickActions.size());++i)
+            if(x>=actionX(i)&&x<=actionX(i)+columnW&&
+               y>=actionY(i)&&y<=actionY(i)+actionH)return i;
+        return -1;
+    }
+};
+
 struct DeveloperCodecParseResult {
     DeveloperCodecCommand command=DeveloperCodecCommand::Invalid;
     bool recognizedVerb=false;
@@ -100,6 +118,7 @@ struct DeveloperCodecState {
 
     bool actionFocus=true;
     int quickActionSelection=0;
+    int hoveredAction=-1;
     std::string input;
     std::array<std::string,LineCount> output{};
     std::array<std::string,LineCount> history{};

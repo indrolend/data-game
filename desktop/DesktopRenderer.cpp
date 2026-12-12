@@ -2604,7 +2604,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     }
     glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);}
 
-    const bool developerPhoneOverlay=codec&&codec->open&&!codec->consoleFocused;
+    const bool developerPhoneOverlay=false;
     const GLboolean phoneDepthWasEnabled=developerPhoneOverlay?glIsEnabled(GL_DEPTH_TEST):GL_FALSE;
     if(developerPhoneOverlay)glDisable(GL_DEPTH_TEST);
     if (developerPhoneOverlay || state.phoneVisual.visible || state.upgradeMenu.active) {
@@ -2617,7 +2617,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneGlass,{VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow}));
         drawBox(state.phoneTransform.screenCenter,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*pv.screenScale.x,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*pv.screenScale.y,PHONE_SCREEN_DEPTH*0.30f},phoneOrientation,VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow);}
         if(developerPhoneOverlay||(state.phoneDisplay.mode!=PhoneDisplayMode::Off&&state.phoneDisplay.mode!=PhoneDisplayMode::Death))
-            drawPhoneDisplayTexture(state, codec);
+            drawPhoneDisplayTexture(state, nullptr);
         const float idleScreenAura=0.055f+(openSky?1.0f-render_contract::celestialDaylight(atmosphereInputs.time):0.42f)*0.085f;
         glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glDepthMask(GL_FALSE);
         drawBox(state.phoneTransform.screenCenter+state.phoneTransform.screenNormal*0.010f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*1.055f,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*1.035f,PHONE_SCREEN_DEPTH*0.18f},phoneOrientation,state.phoneDisplay.emissionColor.x,state.phoneDisplay.emissionColor.y,state.phoneDisplay.emissionColor.z,idleScreenAura);
@@ -2790,20 +2790,33 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
 }
 
 void DesktopRenderer::drawDeveloperCodec(const DeveloperCodecState& codec) const{
-    if (!codec.consoleFocused) return;
     glDisable(GL_DEPTH_TEST);glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
-    glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(0,width_,height_,0,-1,1);glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
+    glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();const float deckScale=DeveloperDeckLayout::scale(width_,height_);
+    const float logicalW=width_/deckScale,logicalH=height_/deckScale;
+    glOrtho(0,logicalW,logicalH,0,-1,1);glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
     const auto quad=[](float x,float y,float w,float h,float r,float g,float b,float a){glColor4f(r,g,b,a);glBegin(GL_QUADS);glVertex2f(x,y);glVertex2f(x+w,y);glVertex2f(x+w,y+h);glVertex2f(x,y+h);glEnd();};
     const auto text=[&](const std::string& value,float x,float y,float scale,float r,float g,float b,float a){float pen=x;for(char c:value){if(c==' '){pen+=6*scale;continue;}const auto rows=bitmapGlyph(c);for(int row=0;row<7;++row)for(int col=0;col<5;++col)if(rows[row]&(1u<<(4-col)))quad(pen+col*scale,y+row*scale,scale,scale,r,g,b,a);pen+=6*scale;}};
-    quad(0,0,static_cast<float>(width_),static_cast<float>(height_),0,0,0,0.54f);
-    const float w=std::min(1120.0f,static_cast<float>(width_)-32.0f),h=std::min(610.0f,static_cast<float>(height_)-32.0f),x=(width_-w)*0.5f,y=(height_-h)*0.5f;
+
+    const float w=1120.0f,h=610.0f,x=(logicalW-w)*0.5f,y=(logicalH-h)*0.5f;
     quad(x,y,w,h,0.005f,0.012f,0.016f,0.96f);quad(x,y,w,3,VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.94f);
     text("DEVELOPER DECK",x+18,y+14,1.60f,0.78f,0.98f,1.0f,0.98f);
-    text("LOCAL / ALLOWLISTED / GAMEPLAY PAUSED",x+18,y+35,0.92f,0.52f,0.72f,0.76f,0.88f);
-    text("TYPE + ENTER / TAB OR ESC: MENU",x+18,y+54,0.94f,0.72f,0.96f,1.0f,0.96f);
-    text("ACTIVITY",x+18,y+82,1.08f,0.72f,0.94f,1.0f,0.92f);
-    float lineY=y+107.0f;for(int i=0;i<codec.outputCount;++i,lineY+=20.0f)text(codec.output[i],x+18,lineY,0.88f,0.76f,0.88f,0.90f,0.92f);
-    const float commandY=y+h-48;quad(x+14,commandY,w-28,32,0.018f,0.065f,0.070f,0.98f);
-    text("> "+codec.input+"_",x+24,commandY+10,1.05f,VisualIdentity::AcidChartreuse.r,VisualIdentity::AcidChartreuse.g,VisualIdentity::AcidChartreuse.b,1.0f);
+    text("LOCAL / LIVE GAMEPLAY / ESC CLOSE",x+18,y+35,0.92f,0.52f,0.72f,0.76f,0.88f);
+    const std::string focus=codec.actionFocus?"ACTION FOCUS  ARROWS MOVE  ENTER RUN  TAB COMMAND":"COMMAND FOCUS  TYPE + ENTER  TAB ACTIONS";
+    text(focus,x+18,y+54,0.94f,codec.actionFocus?VisualIdentity::AcidChartreuse.r:0.72f,codec.actionFocus?VisualIdentity::AcidChartreuse.g:0.96f,codec.actionFocus?VisualIdentity::AcidChartreuse.b:1.0f,0.96f);
+    const float split=x+w*0.58f,leftX=x+16,leftW=split-leftX-12,rightX=split+12;
+    quad(split,y+78,1,h-138,0.18f,0.38f,0.42f,0.54f);
+    text("QUICK ACTIONS",leftX,y+82,1.08f,0.72f,0.94f,1.0f,0.92f);
+    const float rowH=DeveloperDeckLayout::actionH+6,columnW=DeveloperDeckLayout::columnW;
+    for(int i=0;i<static_cast<int>(DeveloperCodecQuickActions.size());++i){
+        const float bx=x+DeveloperDeckLayout::actionX(i),by=y+DeveloperDeckLayout::actionY(i);
+        const bool selected=codec.hoveredAction==i||(codec.actionFocus&&i==codec.quickActionSelection);
+        quad(bx,by,columnW,rowH-6,selected?0.06f:0.012f,selected?0.28f:0.035f,selected?0.34f:0.045f,selected?0.96f:0.82f);
+        quad(bx,by,selected?4.0f:1.0f,rowH-6,selected?VisualIdentity::AcidChartreuse.r:VisualIdentity::MetallicTeal.r,selected?VisualIdentity::AcidChartreuse.g:VisualIdentity::MetallicTeal.g,selected?VisualIdentity::AcidChartreuse.b:VisualIdentity::MetallicTeal.b,selected?0.98f:0.52f);
+        text(DeveloperCodecQuickActions[i].label,bx+12,by+11,1.35f,selected?0.88f:0.68f,selected?1.0f:0.82f,selected?0.90f:0.86f,selected?1.0f:0.88f);
+    }
+    text("ACTIVITY",rightX,y+82,1.08f,0.72f,0.94f,1.0f,0.92f);
+    float lineY=y+107.0f;for(int i=0;i<codec.outputCount;++i,lineY+=20.0f)text(codec.output[i],rightX,lineY,1.15f,0.76f,0.88f,0.90f,0.92f);
+    const float commandY=y+h-48;quad(x+14,commandY,w-28,32,codec.actionFocus?0.008f:0.018f,codec.actionFocus?0.018f:0.065f,codec.actionFocus?0.024f:0.070f,0.98f);
+    text(std::string(codec.actionFocus?"TAB COMMAND  > ":"> ")+codec.input+(codec.actionFocus?"":"_"),x+24,commandY+10,1.40f,VisualIdentity::AcidChartreuse.r,VisualIdentity::AcidChartreuse.g,VisualIdentity::AcidChartreuse.b,codec.actionFocus?0.58f:1.0f);
     glMatrixMode(GL_MODELVIEW);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glDisable(GL_BLEND);glEnable(GL_DEPTH_TEST);glEnable(GL_LIGHTING);
 }

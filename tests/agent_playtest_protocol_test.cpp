@@ -18,6 +18,15 @@ int main() {
         && parseCommand("state").kind == CommandKind::State
         && !parseCommand("step capture=off").step.capture
         && parseCommand("step").step.capture;
+    const auto key = parseCommand("key grave press");
+    const bool keyboard = key.kind == CommandKind::Key
+        && key.key == "grave" && key.keyAction == "press"
+        && parseCommand("key down repeat").kind == CommandKind::Key
+        && parseCommand("key down release").kind == CommandKind::Key
+        && parseCommand("key invalid press").kind == CommandKind::Invalid
+        && parseCommand("key grave invalid").kind == CommandKind::Invalid
+        && parseCommand("key grave").kind == CommandKind::Invalid
+        && parseCommand("key grave press extra").kind == CommandKind::Invalid;
     const bool schema = SchemaVersion == 4;
     const bool rejected = parseCommand("step frames=0").kind == CommandKind::Invalid
         && parseCommand("step frames=121").kind == CommandKind::Invalid
@@ -32,7 +41,7 @@ int main() {
         && parseCommand("menu down 1.5").kind == CommandKind::Invalid
         && parseCommand("menu confirm 2").kind == CommandKind::Invalid
         && parseCommand("menu back extra").kind == CommandKind::Invalid;
-    if (!accepted || !controls || !menu || !rejected || !schema) {
+    if (!accepted || !controls || !menu || !rejected || !schema || !keyboard) {
         std::fprintf(stderr, "AGENT_PLAYTEST_PROTOCOL_FAIL\n");
         return 1;
     }
