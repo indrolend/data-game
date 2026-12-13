@@ -80,6 +80,11 @@ struct HumanVisualPose {
 };
 
 struct HumanBodyPresentation {
+    std::int8_t armAngles[6]{};
+    std::int8_t headYaw=0,headPitch=0;
+    float armAngle(int i) const {
+        return static_cast<float>(armAngles[i])/80.0f;
+    }
     std::int16_t pitchQuantized = 0;
     std::int16_t rollQuantized = 0;
     std::uint8_t footContactNibbles = 255;
@@ -138,6 +143,14 @@ inline HumanBodyPresentation interpolateHumanBodyPresentation(
     if(!previous.authoritative()||!current.authoritative())return current;
     alpha=clampf(alpha,0.0f,1.0f);
     HumanBodyPresentation result=current;
+    result.headYaw=static_cast<std::int8_t>(
+        previous.headYaw+(current.headYaw-previous.headYaw)*alpha);
+    result.headPitch=static_cast<std::int8_t>(
+        previous.headPitch+(current.headPitch-previous.headPitch)*alpha);
+    for(int i=0;i<6;++i)
+        result.armAngles[i]=static_cast<std::int8_t>(
+            previous.armAngles[i]+
+            (current.armAngles[i]-previous.armAngles[i])*alpha);
     const float pitch=previous.pitch()+(current.pitch()-previous.pitch())*alpha;
     const float roll=previous.roll()+(current.roll()-previous.roll())*alpha;
     result.pitchQuantized=static_cast<std::int16_t>(clampf(pitch,-1.5f,1.5f)*(32767.0f/1.5f));
@@ -212,6 +225,7 @@ inline float humanShellCritInfluence(const Vec3& triangleCenter) {
 }
 
 inline bool humanShellTriangleMissingTowardCrit(std::size_t triangleIndex,float thinningAmount,const Vec3& triangleCenter) {
+    if(thinningAmount<=0.0f)return false;
     const float threshold=clampf(thinningAmount*(0.56f+humanShellCritInfluence(triangleCenter)*1.20f),0.0f,0.72f);
     return humanShellTriangleDataSample(triangleIndex)<threshold;
 }

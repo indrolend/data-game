@@ -1470,14 +1470,14 @@ struct RuntimePerfTrace {
     std::ofstream output;
     std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point windowStarted=started;
-    std::vector<double> totalMs,updateMs,audioMs,renderMs,swapMs;
+    std::vector<double> totalMs,updateMs,audioMs,renderMs,swapMs,otherMs;
     int maximumSimulationSteps=0;
     int droppedAccumulatorFrames=0;
 
     explicit RuntimePerfTrace(const char* path) {
         if(!path||!*path)return;
         output.open(path,std::ios::trunc);
-        if(output)output<<"seconds,game_frame,room,samples,total_avg,total_p95,total_max,update_avg,update_p95,update_max,audio_avg,audio_p95,audio_max,render_avg,render_p95,render_max,swap_avg,swap_p95,swap_max,sim_steps_max,dropped_accumulator_frames,active_humans,exposed_souls,active_particles,active_fragments,pending_respawns,stored_souls\n";
+        if(output)output<<"seconds,game_frame,room,samples,total_avg,total_p95,total_max,update_avg,update_p95,update_max,audio_avg,audio_p95,audio_max,render_avg,render_p95,render_max,swap_avg,swap_p95,swap_max,sim_steps_max,dropped_accumulator_frames,active_humans,exposed_souls,active_particles,active_fragments,pending_respawns,stored_souls,other_avg,other_p95,other_max\n";
     }
     bool active() const{return output.is_open();}
     static Stats stats(std::vector<double> values){
@@ -1489,7 +1489,7 @@ struct RuntimePerfTrace {
     }
     void sample(const GameState& state,double total,double update,double audio,double render,double swap,int simulationSteps,bool dropped){
         if(!active())return;
-        totalMs.push_back(total);updateMs.push_back(update);audioMs.push_back(audio);renderMs.push_back(render);swapMs.push_back(swap);
+        totalMs.push_back(total);updateMs.push_back(update);audioMs.push_back(audio);renderMs.push_back(render);swapMs.push_back(swap);otherMs.push_back(total-update-audio-render-swap);
         maximumSimulationSteps=std::max(maximumSimulationSteps,simulationSteps);
         if(dropped)++droppedAccumulatorFrames;
         const auto now=std::chrono::steady_clock::now();
@@ -1498,13 +1498,13 @@ struct RuntimePerfTrace {
         for(const auto& target:state.targets){if(gameplay::isActiveHuman(target))++humans;if(target.alive&&target.slurpable&&target.soulCubeAmount>0.001f)++souls;}
         for(const auto& particle:state.particles)if(particle.life>0.0f){++particles;if(particle.material==ParticleMaterial::Environment)++fragments;}
         for(const auto& request:state.respawnQueue)if(request.active)++respawns;
-        const Stats totalStats=stats(totalMs),updateStats=stats(updateMs),audioStats=stats(audioMs),renderStats=stats(renderMs),swapStats=stats(swapMs);
+        const Stats totalStats=stats(totalMs),updateStats=stats(updateMs),audioStats=stats(audioMs),renderStats=stats(renderMs),swapStats=stats(swapMs),otherStats=stats(otherMs);
         output<<std::fixed<<std::setprecision(3)<<std::chrono::duration<double>(now-started).count()<<','<<state.frame<<','<<state.roomIndex<<','<<totalMs.size()<<','
             <<totalStats.average<<','<<totalStats.p95<<','<<totalStats.maximum<<','<<updateStats.average<<','<<updateStats.p95<<','<<updateStats.maximum<<','
             <<audioStats.average<<','<<audioStats.p95<<','<<audioStats.maximum<<','
             <<renderStats.average<<','<<renderStats.p95<<','<<renderStats.maximum<<','<<swapStats.average<<','<<swapStats.p95<<','<<swapStats.maximum<<','
-            <<maximumSimulationSteps<<','<<droppedAccumulatorFrames<<','<<humans<<','<<souls<<','<<particles<<','<<fragments<<','<<respawns<<','<<state.player.souls<<'\n';
-        output.flush();totalMs.clear();updateMs.clear();audioMs.clear();renderMs.clear();swapMs.clear();maximumSimulationSteps=0;droppedAccumulatorFrames=0;windowStarted=now;
+            <<maximumSimulationSteps<<','<<droppedAccumulatorFrames<<','<<humans<<','<<souls<<','<<particles<<','<<fragments<<','<<respawns<<','<<state.player.souls<<','<<otherStats.average<<','<<otherStats.p95<<','<<otherStats.maximum<<'\n';
+        output.flush();totalMs.clear();updateMs.clear();audioMs.clear();renderMs.clear();swapMs.clear();otherMs.clear();maximumSimulationSteps=0;droppedAccumulatorFrames=0;windowStarted=now;
     }
 };
 
@@ -1637,8 +1637,8 @@ int runCombatCrowdStress(GLFWwindow* window,HostState& host){
     GameState lateState=host.game.state();earlyState->player.souls=lateState.player.souls=0;earlyState->hud.storedSouls=lateState.hud.storedSouls=0;std::array<std::vector<double>,2> snapshots;
     for(int frame=0;frame<180;++frame)for(int order=0;order<2;++order){const int index=(frame+order)%2;const GameState& renderState=index?lateState:*earlyState;const auto begin=std::chrono::steady_clock::now();host.renderer.draw(renderState);glFinish();const auto end=std::chrono::steady_clock::now();if(frame>=30)snapshots[index].push_back(std::chrono::duration<double,std::milli>(end-begin).count());glfwSwapBuffers(window);glfwPollEvents();}
     const auto early=RuntimePerfTrace::stats(snapshots[0]),late=RuntimePerfTrace::stats(snapshots[1]);const double waveEarly=(waveAverage[0]+waveAverage[1])/2,waveLate=(waveAverage[waves-2]+waveAverage[waves-1])/2;
-    enum PeakRenderVariant { Low, Normal, Pretty, PrettyNoParticles, PrettyNoActors, PrettyNoCombatFx, PrettyNoCaptures, PeakRenderVariantCount };
-    constexpr std::array<const char*,PeakRenderVariantCount> variantNames{{"low","normal","pretty","pretty_no_particles","pretty_no_actors","pretty_no_combat_fx","pretty_no_captures"}};
+    enum PeakRenderVariant { Low, Normal, Pretty, PrettyNoParticles, PrettyNoActors, PrettyNoCombatFx, PrettyNoCaptures, PrettyNoShadows, PeakRenderVariantCount };
+    constexpr std::array<const char*,PeakRenderVariantCount> variantNames{{"low","normal","pretty","pretty_no_particles","pretty_no_actors","pretty_no_combat_fx","pretty_no_captures","pretty_no_shadows"}};
     std::array<std::vector<double>,PeakRenderVariantCount> presetSamples;
     for(int variant=0;variant<PeakRenderVariantCount;++variant){
         GameState renderState=*peakLoadState;
@@ -1647,6 +1647,7 @@ int runCombatCrowdStress(GLFWwindow* window,HostState& host){
         if(variant==PrettyNoActors)for(auto& target:renderState.targets)target.alive=false;
         if(variant==PrettyNoCombatFx){renderState.localSettings.particles=false;renderState.localSettings.shadows=false;renderState.localSettings.portalWindow=false;for(auto& target:renderState.targets)target.alive=false;for(auto& bullet:renderState.bullets)bullet.alive=false;for(auto& flower:renderState.flowers)flower.active=false;renderState.requiredSouls=0;}
         if(variant==PrettyNoCaptures)renderState.requiredSouls=0;
+        if(variant==PrettyNoShadows)renderState.localSettings.shadows=false;
         for(int frame=0;frame<240;++frame){const auto begin=std::chrono::steady_clock::now();host.renderer.draw(renderState);glFinish();const auto end=std::chrono::steady_clock::now();if(frame>=120)presetSamples[variant].push_back(std::chrono::duration<double,std::milli>(end-begin).count());glfwSwapBuffers(window);glfwPollEvents();}
     }
     for(int variant=0;variant<PeakRenderVariantCount;++variant){const auto stats=RuntimePerfTrace::stats(presetSamples[variant]);std::printf("COMBAT_CROWD_PRESET preset=%s render_avg=%.3f render_p95=%.3f render_max=%.3f\n",variantNames[variant],stats.average,stats.p95,stats.maximum);}
@@ -2342,6 +2343,7 @@ int runEnemyObstructionEvidence(GLFWwindow* window,HostState& host,const std::fi
     if(!timeline||!events){std::fprintf(stderr,"EVIDENCE_RUN=PROTOCOL_FAILURE reason=open_evidence_files\n");return 4;}
 
     evidence::configureEnemyObstruction(host.game);
+    const char* experiment=std::getenv("DB_IMPACT_EXPERIMENT");
     host.renderer.setHudVisible(false);
     evidence::EnemyObstructionTracker tracker;
     tracker.reset(host.game);
@@ -2355,6 +2357,13 @@ int runEnemyObstructionEvidence(GLFWwindow* window,HostState& host,const std::fi
         renderState.camera.lookTarget={0.0f,0.6f,0.0f};
         renderState.camera.forward=normalized(renderState.camera.lookTarget-renderState.camera.pos);
         renderState.camera.verticalFovDegrees=48.0f;
+        if(experiment){
+            const Vec3 pos=renderState.targets[0].pos;
+            renderState.camera.pos=pos+Vec3{-2.8f,1.45f,2.8f};
+            renderState.camera.lookTarget=pos+Vec3{0,0.65f,0};
+            renderState.camera.forward=normalized(renderState.camera.lookTarget-renderState.camera.pos);
+            renderState.camera.verticalFovDegrees=35.0f;
+        }
         renderState.camera.firstPerson=false;
         return renderState;
     };
@@ -2428,6 +2437,11 @@ int runEnemyObstructionEvidence(GLFWwindow* window,HostState& host,const std::fi
     for(int tick=1;tick<=evidence::EnemyObstructionTicks;++tick){
         host.game.setTouchControls(0,0,0,0,false,false,false,false,false,false);
         host.game.update(static_cast<float>(SIMULATION_STEP_SECONDS));
+        if(experiment && std::strcmp(experiment,"impact")==0 && tick==60){
+            auto checkpoint=std::make_unique<Game::Checkpoint>(host.game.captureCheckpoint());
+            gameplay::applyPhysicalEnemyImpact(checkpoint->enemyRuntime.bodies[0],{1.8f,0.0f,1.6f});
+            host.game.restoreCheckpoint(*checkpoint);
+        }
         observation=tracker.observe(host.game,tick);
         writeObservation(observation);
         if(tick%videoFrameStride==0)captureVideoFrame(tick);

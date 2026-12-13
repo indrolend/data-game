@@ -36,6 +36,10 @@ struct HumanModelExpressiveness {
   float disruption = 0.0f;
   float vacuumPull = 0.0f;
   float individuality = 0.0f;
+  float armAngles[6]{};
+  bool physicalArms = false;
+  float headYaw=0.0f,headPitch=0.0f;
+  bool physicalGaze=false;
 };
 
 struct HumanModelFootTargets {
@@ -524,7 +528,12 @@ private:
       dx-=commitment*0.055f;dy-=stride*active*0.035f;
       dz+=stride*active*0.030f+scan*0.035f+expression.individuality*disruption*0.045f;
     }else if(region==RigHead){
-      dx-=commitment*0.025f;dy+=scan*0.15f;dz+=scan*0.055f;
+      if(expression.physicalGaze){
+        dx+=expression.headPitch;
+        dy+=expression.headYaw;
+      }else{
+        dx-=commitment*0.025f;dy+=scan*0.15f;dz+=scan*0.055f;
+      }
     }else if(region==RigPelvis){
       dy+=stride*active*0.045f;dz-=stride*active*0.040f;
     }else if(region==RigThigh&&bone.side!=0){
@@ -543,13 +552,22 @@ private:
       dx+=counter*active*0.13f*armGain-vacuum*(0.14f+0.10f*armGain);
       dy+=side*scan*0.045f*armGain;
       dz+=side*(counter*active*0.035f-vacuum*0.09f)*armGain;
-      if(hit>0.001f){
+      if(hit>0.001f&&!expression.physicalArms){
         const float gain=region==RigHand?1.0f:region==RigForearm?0.76f:
             region==RigUpperArm?0.48f:region==RigShoulder?0.28f:0.18f;
         const float rebound=std::sin(expression.time*24.0f+side*0.9f)*hit*gain;
         dx+=rebound*0.34f;
         dy+=(side*0.20f-direction*0.24f)*rebound;
         dz+=side*rebound*0.38f;
+      }
+    }
+    if(expression.physicalArms&&(left||right)){
+      const int index=left?0:3;
+      if(region==RigUpperArm){
+        dx+=expression.armAngles[index];
+        dz+=expression.armAngles[index+1];
+      }else if(region==RigForearm){
+        dx+=expression.armAngles[index+2];
       }
     }
     if(sitting){

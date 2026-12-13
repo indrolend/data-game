@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "Game.hpp"
 #include "SoulEconomy.hpp"
 #include "SignalResidue.hpp"
@@ -3971,6 +3972,7 @@ void Game::updateTargets(float dt) {
                 bodyInput.brace=brace;
                 bodyInput.dt=dt;
                 bodyInput.grounded=supportedBefore;
+                bodyInput.supportRecoveryReady=feet.supportRecoveryReady;
                 bodyInput.leftFootContact=feet.leftContact;
                 bodyInput.rightFootContact=feet.rightContact;
                 bodyInput.supportNormal=feet.supportNormal;
@@ -4219,16 +4221,24 @@ void Game::updateTargets(float dt) {
                         const Vec3 lateral{-dir.z,0.0f,dir.x};
                         dir=normalized(dir+lateral*motorLungeEvasion);
                     }
+                    const auto& motor=enemyRuntimeState.motorOutputs[i];
+                    const bool expressivePursuit=enemyMotorExpressionEnabled_
+                        &&!state_.multiplayer.enabled
+                        &&perception.hasSpatialBelief
+                        &&playerDist<noticeRange
+                        &&!pursuedTree;
                     auto& routeLocomotion=enemyRuntimeState.locomotions[i];
                     const float aggro=playerDist<noticeRange?1.28f:1.0f;
                     const float variation=0.82f+0.18f*std::sin(static_cast<float>(i)*12.9898f);
-                    const float speed=pursuitSpeed*aggro*(t.brute?0.56f:1.0f)*variation*behavior.travelScale*motorPaceExpression;
+                    const float speed=pursuitSpeed*aggro*(t.brute?0.56f:1.0f)*variation*behavior.travelScale*motorPaceExpression
+                        *(expressivePursuit?motor.speedScale:1.0f);
                     if(physicalPursuit){
                         // Plan a reachable arrival velocity instead of asking the
                         // physical body to carry full pursuit speed through its goal.
                         // Contacts and body integration still own achieved motion.
                         const float arrivalSpeed=std::min(speed,dist*2.0f);
-                        advanceEmbodiedMovement(dir*arrivalSpeed,std::atan2(-dir.x,-dir.z),0.55f);
+                        advanceEmbodiedMovement(dir*arrivalSpeed,std::atan2(-dir.x,-dir.z),
+                            expressivePursuit?motor.brace:0.55f);
                     }else{t.vel.x=dir.x*speed;t.vel.z=dir.z*speed;}
                     float step=std::min(dist,physicalPursuit?horizontalLength(t.vel)*dt:speed*dt);
                     Vec3 motionDir=physicalPursuit&&horizontalLength(t.vel)>0.001f?Vec3{t.vel.x/horizontalLength(t.vel),0,t.vel.z/horizontalLength(t.vel)}:dir;
@@ -4344,6 +4354,20 @@ void Game::updateTargets(float dt) {
                 body.bodyPitch,body.bodyRoll,feet.leftContact,feet.rightContact,
                 body.fallen,true,localFoot(feet.leftFootPosition),
                 localFoot(feet.rightFootPosition)));
+            t.headYaw=static_cast<std::int8_t>(
+                clampf(enemyRuntimeState.perceptions[i].headYaw,-1.18f,1.18f)*100.0f);
+            t.headPitch=static_cast<std::int8_t>(
+                clampf(enemyRuntimeState.perceptions[i].headPitch,-0.48f,0.48f)*100.0f);
+
+            for(int side=0;side<2;++side){
+                const auto& arm=body.arms[side];
+                t.armAngles[side*3]=static_cast<std::int8_t>(
+                    clampf(arm.pitch,-1.5f,1.5f)*80.0f);
+                t.armAngles[side*3+1]=static_cast<std::int8_t>(
+                    clampf(arm.roll,-1.5f,1.5f)*80.0f);
+                t.armAngles[side*3+2]=static_cast<std::int8_t>(
+                    clampf(arm.elbow,-1.5f,1.5f)*80.0f);
+            }
         }
         syncTargetReactionVisual(t,presentationAwareness,presentationUncertainty,
             presentationCommitment,presentationDisruption,presentationSearch,presentationIndividuality);

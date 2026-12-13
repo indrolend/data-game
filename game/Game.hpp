@@ -307,17 +307,27 @@ struct TargetState {
     int networkOwnerPlayerId = -1;
     SoulRecord soul;
 
+    std::int8_t armAngles[6]{};
+    std::int8_t headYaw=0,headPitch=0;
+
     HumanBodyPresentation humanBodyPresentation() const {
         const auto height=[](std::uint8_t nibble){
             const int value=(nibble&8u)?static_cast<int>(nibble)-16:static_cast<int>(nibble);
             return static_cast<std::int8_t>(value*4);
         };
-        return {bodyPitchQuantized,bodyRollQuantized,footContactNibbles,
+        HumanBodyPresentation result{bodyPitchQuantized,bodyRollQuantized,footContactNibbles,
                 bodyPresentationFlags,leftFootTargetX,height(footTargetYNibbles&15u),
                 leftFootTargetZ,rightFootTargetX,height((footTargetYNibbles>>4u)&15u),
                 rightFootTargetZ};
+        for(int i=0;i<6;++i)result.armAngles[i]=armAngles[i];
+        result.headYaw=headYaw;
+        result.headPitch=headPitch;
+        return result;
     }
     void setHumanBodyPresentation(const HumanBodyPresentation& presentation) {
+        for(int i=0;i<6;++i)armAngles[i]=presentation.armAngles[i];
+        headYaw=presentation.headYaw;
+        headPitch=presentation.headPitch;
         bodyPitchQuantized=presentation.pitchQuantized;
         bodyRollQuantized=presentation.rollQuantized;
         footContactNibbles=presentation.footContactNibbles;

@@ -1,10 +1,112 @@
 #include <cassert>
+#include <cstdio>
+#include "gameplay/EnemyLocomotion.hpp"
+#include "gameplay/PhysicalEnemyBody.hpp"
+
+static void verifyCoupledRecovery(){
+    using namespace gameplay;
+
+    for(bool interrupt : {false,true}){
+        EnemyLocomotionState locomotion{};
+        PhysicalEnemyBodyState body{};
+        body.initialized=true;
+        body.fallen=true;
+        body.bodyPitch=1.0f;
+
+        EnemyLocomotionInput input{};
+        PhysicalEnemyBodyInput physical{};
+        input.dt=physical.dt=1.f/60.f;
+        input.grounded=physical.grounded=true;
+
+        bool available=false;
+        auto terrain=[&](const Vec3& p){
+            return EnemyFootSupport{p,{0,1,0},available};
+        };
+
+        int readyTick=-1, standTick=-1, removedTick=-1;
+
+        for(int t=0;t<600;++t){
+            if(t==180) available=true;
+            if(interrupt && readyTick>=0 && removedTick<0){
+                available=false;
+                removedTick=t;
+            }
+
+            input.fallen=body.fallen;
+            input.bodyPitch=body.bodyPitch;
+            input.bodyRoll=body.bodyRoll;
+
+            auto feet=updateEnemyLocomotion(locomotion,input,terrain);
+            physical.supportRecoveryReady=feet.supportRecoveryReady;
+            physical.leftFootContact=feet.leftContact;
+            physical.rightFootContact=feet.rightContact;
+            physical.supportNormal=feet.supportNormal;
+            physical.desiredVelocity=feet.supportedDesiredVelocity;
+            physical.desiredYaw=feet.desiredYaw;
+
+            if(feet.supportRecoveryReady && readyTick<0) readyTick=t;
+
+            auto result=updatePhysicalEnemyBody(body,physical,input.bodyYaw);
+            physical.actualVelocity=result.velocity;
+            input.bodyVelocity=result.velocity;
+            input.bodyYaw=result.yaw;
+
+            if(!available){
+                assert(!feet.supportRecoveryReady);
+                assert(body.fallen);
+            }
+
+            if(!body.fallen){
+                standTick=t;
+                break;
+            }
+        }
+
+        assert(readyTick>=180);
+        assert(interrupt ? standTick<0 : standTick>=readyTick);
+
+        std::printf("interrupt=%d ready=%d removed=%d stood=%d PASS\n",
+            interrupt,readyTick,removedTick,standTick);
+    }
+}
+
+#include <cassert>
 #include <cmath>
 #include <cstdio>
 
 #include "gameplay/EnemyLocomotion.hpp"
 
 int main() {
+    verifyCoupledRecovery();
+    {
+        gameplay::EnemyLocomotionState recovery{};
+        gameplay::EnemyLocomotionInput input{};
+        input.dt = 1.0f / 60.0f;
+        input.grounded = true;
+        input.fallen = true;
+        bool available = false;
+        auto terrain = [&](const Vec3& p) {
+            return gameplay::EnemyFootSupport{p, {0,1,0}, available};
+        };
+
+        for (int t=0; t<120; ++t) {
+            auto o=gameplay::updateEnemyLocomotion(recovery,input,terrain);
+            assert(!o.supportRecoveryReady);
+            assert(o.leftContact == 0 && o.rightContact == 0);
+        }
+
+        available=true;
+        bool ready=false;
+        for (int t=0; t<120; ++t)
+            ready=gameplay::updateEnemyLocomotion(recovery,input,terrain).supportRecoveryReady;
+        assert(ready);
+
+        available=false;
+        auto lost=gameplay::updateEnemyLocomotion(recovery,input,terrain);
+        assert(!lost.supportRecoveryReady);
+        assert(lost.leftContact == 0 && lost.rightContact == 0);
+    }
+
     using namespace gameplay;
     EnemyLocomotionState locomotion{};
     EnemyLocomotionInput input{};

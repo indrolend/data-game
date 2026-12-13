@@ -202,6 +202,13 @@ inline EnemyLocomotionOutput updateEnemyLocomotion(
     const float turnError = enemyLocomotionAngleDelta(input.bodyYaw, input.desiredYaw);
 
     if (input.fallen) {
+        if (locomotion.recoveryPhase == EnemyRecoveryPhase::EstablishSupport
+            || locomotion.recoveryPhase == EnemyRecoveryPhase::Rise) {
+            const auto left = querySupport(locomotion.left.plantPosition);
+            const auto right = querySupport(locomotion.right.plantPosition);
+            if (!input.grounded || !left.valid || !right.valid)
+                locomotion.recoveryPhase = EnemyRecoveryPhase::None;
+        }
         if (locomotion.recoveryPhase == EnemyRecoveryPhase::None) {
             locomotion.recoveryPhase = EnemyRecoveryPhase::GatherFeet;
             locomotion.recoveryPhaseTime = 0.0f;
@@ -235,6 +242,14 @@ inline EnemyLocomotionOutput updateEnemyLocomotion(
             locomotion.right.position.y += lift;
             locomotion.crouch = 1.0f;
             if (p >= 1.0f) {
+                const auto left = querySupport(locomotion.left.swingTarget);
+                const auto right = querySupport(locomotion.right.swingTarget);
+                if (!input.grounded || !left.valid || !right.valid) {
+                    locomotion.recoveryPhase = EnemyRecoveryPhase::None;
+                    return enemyLocomotionOutput(locomotion);
+                }
+                locomotion.left.swingTarget = left.position;
+                locomotion.right.swingTarget = right.position;
                 locomotion.left.position = locomotion.left.swingTarget;
                 locomotion.right.position = locomotion.right.swingTarget;
                 locomotion.left.plantPosition = locomotion.left.position;

@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "DesktopRenderer.hpp"
 #include "DeveloperPhoneMenu.hpp"
 #include "HumanVisual.hpp"
@@ -1194,10 +1195,17 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
         footTargets.right[0]=rightFoot.x;footTargets.right[1]=rightFoot.y;footTargets.right[2]=rightFoot.z;
         footTargets.leftContact=body.leftFootContact();footTargets.rightContact=body.rightFootContact();
         footTargets.active=body.authoritative();
-        humanModel_.skin(target.humanAnimationTime,target.attackTimer,target.attackVariant,
-            vertices,{target.hitFlash,target.hitDirectionLocal,time,reaction.locomotionPhase,
-                reaction.locomotionAmount,reaction.commitment,reaction.searchAmount,reaction.disruption,
-                reaction.vacuumPullAmount,reaction.individuality},footTargets);
+        HumanModelExpressiveness expression{
+            target.hitFlash,target.hitDirectionLocal,time,reaction.locomotionPhase,
+            reaction.locomotionAmount,reaction.commitment,reaction.searchAmount,
+            reaction.disruption,reaction.vacuumPullAmount,reaction.individuality};
+        expression.physicalArms=body.authoritative();
+        expression.physicalGaze=body.authoritative();
+        expression.headYaw=body.headYaw*0.01f;
+        expression.headPitch=body.headPitch*0.01f;
+        for(int i=0;i<6;++i)expression.armAngles[i]=body.armAngle(i);
+        humanModel_.skin(target.humanAnimationTime,target.attackTimer,
+            target.attackVariant,vertices,expression,footTargets);
         humanVerticesReady_[slot] = true;
     }
     if (vertices.empty()) return;
@@ -1901,6 +1909,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
             const VisualColor frame=facade.family==0?VisualColor{0.24f,0.25f,0.24f}:(facade.family==1?VisualColor{0.29f,0.25f,0.21f}:VisualColor{0.17f,0.20f,0.21f});
             const VisualColor glass=facade.family==1?VisualColor{0.055f,0.075f,0.082f}:VisualColor{0.026f,0.046f,0.058f};
             const float facadeZ=z0+c.center.z;
+            static const bool disableCityCorners=std::getenv("DB_DISABLE_CITY_CORNERS")!=nullptr;
             const int authoredCadence=state.localSettings.graphicsPreset>=2?2:3;
             // Window mullions and wall tessellation affect the visible form,
             // but not the building-scale shadow silhouette. Shadow passes use
@@ -1964,7 +1973,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                     }
                     if(entrance)drawBox({faceX+inward*0.07f,c.bottomY+0.045f,z},{0.18f,0.09f,openingW*1.35f},0,0,0,0.18f,0.18f,0.17f);
                 }
-                if(authoredStory&&state.localSettings.graphicsPreset>=2&&cityWallCornerModelList_){
+                if(authoredStory&&state.localSettings.graphicsPreset>=2&&cityWallCornerModelList_&&!disableCityCorners){
                     // A real L-shaped termination from the source kit gives
                     // the facade thickness at both ends instead of ending a
                     // detailed wall against a decorative rectangular pier.
@@ -1994,7 +2003,18 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
     const auto traversalPresentation=room_environment::traversalPresentationFor(plan.setting,state.roomInspector||state.traversalLab);
     const auto& geometry = frameRoomGeometry_;
     for(int i=0;i<plan.traversal.surfaceCount;++i){const auto& surface=plan.traversal.surfaces[i];if(!geometry.traversalIncluded[i]||room_environment::usesShallowElevation(plan,surface))continue;const auto spec=room_environment::physicalTraversalObstacle(surface);
-        drawBox(spec.center+Vec3{0,0,z0},spec.size,0,0,0,traversalPresentation.color.x,traversalPresentation.color.y,traversalPresentation.color.z);
+        const auto center=spec.center+Vec3{0,0,z0};
+        const VisualColor tint{
+            traversalPresentation.color.x,
+            traversalPresentation.color.y,
+            traversalPresentation.color.z};
+        if(shadowGeometryPass_||state.roomInspector||state.traversalLab){
+            drawBox(center,spec.size,0,0,0,tint.r,tint.g,tint.b);
+        }else{
+            const unsigned int texture=sterile?sterileTileTexture_:
+                (city?metalTexture_:stoneTexture_);
+            drawTexturedBox(texture,center,spec.size,0,0,0,tint,1.8f);
+        }
     }
     if(plan.sidewalks&&!city){
         const bool canyon=plan.form==room_environment::RoomForm::Canyon,skyline=plan.form==room_environment::RoomForm::Skyline;

@@ -10,7 +10,13 @@ namespace gameplay {
 // Physical response state sits below behavioral and motor intent. It owns
 // inertia, traction, support reaction, impacts, falling, and recovery; it does
 // not decide where the enemy wants to go.
+struct PhysicalEnemyArmState {
+    float pitch=0, roll=0, elbow=0;
+    float pitchVelocity=0, rollVelocity=0, elbowVelocity=0;
+};
+
 struct PhysicalEnemyBodyState {
+    PhysicalEnemyArmState arms[2]{};
     bool initialized = false;
     bool fallen = false;
     float bodyPitch = 0.0f;
@@ -34,6 +40,7 @@ struct PhysicalEnemyBodyInput {
     float brace = 0.0f;
     float dt = 0.0f;
     bool grounded = true;
+    bool supportRecoveryReady = true;
     float leftFootContact = 1.0f;
     float rightFootContact = 1.0f;
     Vec3 supportNormal{0.0f, 1.0f, 0.0f};
@@ -144,7 +151,8 @@ inline PhysicalEnemyBodyOutput updatePhysicalEnemyBody(
     const float supportRoll = -std::atan2(dot3(supportNormal, right), std::max(0.1f, supportNormal.y)) * 0.18f;
     const float singleSupportRoll = (rightContact - leftContact) * 0.082f;
     const float scramble = std::sin(body.gaitPhase * 1.37f + personality * 2.7f) * slip;
-    const bool recovering = body.fallen && body.recovery > 1.25f && actualSpeed < 0.45f;
+    const bool recovering = body.fallen && input.grounded && input.supportRecoveryReady
+        && body.recovery > 1.25f && actualSpeed < 0.45f;
     const float desiredPitch = recovering ? 0.0f
         : body.fallen ? (body.bodyPitch >= 0.0f ? 1.28f : -1.28f)
         : clampf(-forwardError * 0.115f + supportPitch, -0.44f, 0.32f);
@@ -192,6 +200,36 @@ inline PhysicalEnemyBodyOutput updatePhysicalEnemyBody(
         std::max(lostSupport, std::max(body.impactInstability,
             std::max(excessPitch, std::max(excessRoll, std::min(1.0f, abnormalAngularMotion))))));
 
+    for(int i=0;i<2;++i){
+        auto& arm=body.arms[i];
+        const float side=i==0?-1.0f:1.0f;
+
+        const auto joint=[dt](float& angle,float& speed,
+                              float target,float drive,
+                              float stiffness,float damping,float limit){
+            speed=clampf(physicalFinite(speed)+
+                (stiffness*(target-angle)-damping*speed+drive)*dt,
+                -12.0f,12.0f);
+            const float next=angle+speed*dt;
+            angle=clampf(next,-limit,limit);
+            if(next!=angle)speed=0.0f;
+        };
+
+        const float protection=body.fallen?1.0f:body.disruption;
+
+        joint(arm.pitch,arm.pitchVelocity,
+            -0.55f*protection,-body.pitchVelocity*5.0f,
+            24.0f,5.0f,1.4f);
+
+        joint(arm.roll,arm.rollVelocity,
+            side*0.65f*protection,-body.rollVelocity*4.0f,
+            20.0f,4.5f,1.1f);
+
+        joint(arm.elbow,arm.elbowVelocity,
+            -0.75f*protection,-arm.pitchVelocity*3.0f,
+            32.0f,5.5f,1.4f);
+    }
+
     return {velocity, physicalWrappedAngle(nextYaw),
             body.fallen ? 0.0f : std::min(1.0f, horizontalLength(velocity) / 0.7f)};
 }
@@ -199,6 +237,17 @@ inline PhysicalEnemyBodyOutput updatePhysicalEnemyBody(
 inline void applyPhysicalEnemyImpact(PhysicalEnemyBodyState& body, const Vec3& localImpulse) {
     if (!body.initialized) body.initialized = true;
     const Vec3 impulse = boundedPhysicalMotion(localImpulse);
+    for(int i=0;i<2;++i){
+        auto& arm=body.arms[i];
+        const float side=i==0?-1.0f:1.0f;
+        const float gain=1.0f+side*clampf(impulse.x*0.12f,-0.4f,0.4f);
+        arm.pitchVelocity=clampf(
+            arm.pitchVelocity-impulse.z*gain*1.4f,-12.0f,12.0f);
+        arm.rollVelocity=clampf(
+            arm.rollVelocity+impulse.x*gain*1.2f,-12.0f,12.0f);
+        arm.elbowVelocity=clampf(
+            arm.elbowVelocity+impulse.z*gain*0.7f,-12.0f,12.0f);
+    }
     body.pitchVelocity = clampf(physicalFinite(body.pitchVelocity) + impulse.z * 0.34f, -4.5f, 4.5f);
     body.rollVelocity = clampf(physicalFinite(body.rollVelocity) - impulse.x * 0.34f, -4.5f, 4.5f);
     body.impactInstability = std::max(clampf(physicalFinite(body.impactInstability), 0.0f, 1.0f),
