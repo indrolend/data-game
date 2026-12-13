@@ -531,6 +531,13 @@ private:
       if(expression.physicalGaze){
         dx+=expression.headPitch;
         dy+=expression.headYaw;
+        // Let uncertainty show as a held asymmetric tilt while gaze tracks
+        // independently. A disruption lifts the chin and interrupts the tilt.
+        const float searching=std::clamp(expression.searchAmount,0.0f,1.0f);
+        const float mannerism=std::clamp(expression.individuality,-1.0f,1.0f);
+        const float recoil=std::max(hit,disruption);
+        dz+=searching*(0.09f+0.18f*mannerism)*(1.0f-commitment)*(1.0f-recoil);
+        dx-=0.16f*recoil;
       }else{
         dx-=commitment*0.025f;dy+=scan*0.15f;dz+=scan*0.055f;
       }
