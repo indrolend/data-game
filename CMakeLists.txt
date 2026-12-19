@@ -625,6 +625,12 @@ add_test(NAME LightingReplayDeterminismTest COMMAND DigitalBreakdown --lighting-
 add_test(NAME EnemyEvidenceScenarioTest COMMAND EnemyEvidenceScenarioTest)
 add_test(NAME DesktopPlaytestPolicyTest COMMAND DesktopPlaytestPolicyTest)
 add_test(NAME DeveloperCodecTest COMMAND DeveloperCodecTest)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME DeveloperDeckContract
+    COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/developer_deck_contract.py
+    $<TARGET_FILE:DigitalBreakdown>)
+
 add_test(NAME DeveloperPhoneMenuTest COMMAND DeveloperPhoneMenuTest)
 add_test(NAME AgentPlaytestProtocolTest COMMAND AgentPlaytestProtocolTest)
 add_test(NAME SoulEconomyTest COMMAND SoulEconomyTest)
