@@ -382,6 +382,13 @@ HostState* stateFor(GLFWwindow* window) {
 }
 
 void setMouseCaptured(GLFWwindow* window, HostState& host, bool captured);
+void moveDeveloperSelection(DeveloperCodecState& codec,int direction){
+    const int count=developerMenuItemCount(codec.page);
+    codec.selection=(codec.selection+direction+count)%count;
+    const auto layout=makePhoneDisplayMenuLayout(makeDeveloperPhonePage(codec),codec.menuScroll);
+    codec.menuScroll=phoneDisplayScrollForSelection(layout,codec.selection);
+}
+void keyCallback(GLFWwindow*, int, int, int, int);
 bool soloPauseMenu(const GameState& state){return state.started&&state.uiPaused&&!state.multiplayer.enabled&&!state.upgradeMenu.active;}
 bool multiplayerPauseMenu(const GameState& state){return state.started&&state.uiPaused&&state.multiplayer.enabled&&!state.upgradeMenu.active;}
 int menuItemCount(const GameState& state);
@@ -890,25 +897,18 @@ DesktopGamepadInput pollGamepad(GLFWwindow* window,HostState& host){
         return input;
     }
     if(host.codec.open){
-        dbmenu::resetMenuRepeat(host.controllerVerticalMenuRepeat);
-        const bool leftPressed=menuLeft&&!host.previousGamepadMenuLeft;
-        const bool rightPressed=menuRight&&!host.previousGamepadMenuRight;
-        const bool upPressed=menuUp&&!host.previousGamepadMenuUp;
-        const bool downPressed=menuDown&&!host.previousGamepadMenuDown;
-        if(leftPressed||rightPressed||upPressed||downPressed){
-            host.codec.actionFocus=true;
-            host.codec.quickActionSelection=moveDeveloperCodecQuickSelection(
-                host.codec.quickActionSelection,rightPressed?1:(leftPressed?-1:0),downPressed?1:(upPressed?-1:0));
+        const int direction=menuDown?1:(menuUp?-1:0);
+        if(!host.codec.consoleFocused&&dbmenu::menuRepeatMove(host.controllerVerticalMenuRepeat,direction,glfwGetTime())){
+            moveDeveloperSelection(host.codec,direction);
             rumblePulse(host.game.state().localSettings,0.03f,0.14f,18);
         }
-        if(pressed(GLFW_GAMEPAD_BUTTON_A)){
-            host.codec.actionFocus=true;
-            host.codec.input=DeveloperCodecQuickActions[host.codec.quickActionSelection].command;
-            executeDeveloperCodec(host);
+        if(host.codec.consoleFocused)dbmenu::resetMenuRepeat(host.controllerVerticalMenuRepeat);
+        if(!host.codec.consoleFocused&&pressed(GLFW_GAMEPAD_BUTTON_A)){
+            keyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
             rumblePulse(host.game.state().localSettings,0.10f,0.24f,32);
         }
         if(pressed(GLFW_GAMEPAD_BUTTON_B)){
-            setDeveloperCodecOpen(window,host,false);
+            keyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
             rumblePulse(host.game.state().localSettings,0.12f,0.05f,28);
         }
         host.previousGamepadMenuLeft=menuLeft;host.previousGamepadMenuRight=menuRight;
@@ -996,6 +996,7 @@ void setMouseCaptured(GLFWwindow* window, HostState& host, bool captured) {
 void setDeveloperCodecOpen(GLFWwindow* window,HostState& host,bool open){
     if(open==host.codec.open)return;
     dbmenu::resetMenuRepeat(host.developerVerticalMenuRepeat);
+    dbmenu::resetMenuRepeat(host.controllerVerticalMenuRepeat);
     if(open){
         if(host.game.state().multiplayer.enabled)return;
         host.codecPreviousPaused=host.game.state().uiPaused;host.codecPreviousMouseCaptured=host.mouseCaptured;
@@ -1117,6 +1118,10 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int) {
     if(key==GLFW_KEY_GRAVE_ACCENT&&action==GLFW_PRESS){setDeveloperCodecOpen(window,*host,!host->codec.open);return;}
 #endif
     if(host->codec.open){
+        if(action==GLFW_RELEASE){
+            if(key==GLFW_KEY_UP||key==GLFW_KEY_DOWN||key==GLFW_KEY_W||key==GLFW_KEY_S)dbmenu::resetMenuRepeat(host->developerVerticalMenuRepeat);
+            return;
+        }
         if(action!=GLFW_PRESS&&action!=GLFW_REPEAT)return;
         if(key==GLFW_KEY_TAB&&action==GLFW_PRESS){
             host->codec.consoleFocused=!host->codec.consoleFocused;
@@ -1124,7 +1129,6 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int) {
         }
         if(!host->codec.consoleFocused){
             auto& codec=host->codec;
-            const int count=developerMenuItemCount(codec.page);
             if(key==GLFW_KEY_ESCAPE&&action==GLFW_PRESS){
                 if(codec.page!=DeveloperCodecState::Page::Root){
                     codec.page=DeveloperCodecState::Page::Root;
@@ -1140,11 +1144,7 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int) {
                 const int direction=developerDown?1:-1;
                 if(dbmenu::menuRepeatMove(host->developerVerticalMenuRepeat,
                                            direction,glfwGetTime()))
-                    codec.selection=(codec.selection+direction+count)%count;
-                return;
-            }
-            if((developerUp||developerDown)&&action==GLFW_RELEASE){
-                dbmenu::resetMenuRepeat(host->developerVerticalMenuRepeat);
+                    moveDeveloperSelection(codec,direction);
                 return;
             }
             if(key==GLFW_KEY_ENTER&&action==GLFW_PRESS){
@@ -1189,6 +1189,11 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int) {
                     case DeveloperMenuAction::PlaytestRally:command="playtest rally";break;
                     case DeveloperMenuAction::PlaytestTraversal:command="playtest traversal";break;
                     case DeveloperMenuAction::PlaytestRooms:command="playtest rooms";break;
+                    case DeveloperMenuAction::CaptureFrame:command="capture frame";break;
+                    case DeveloperMenuAction::PlaytestSlope:command="playtest slope";break;
+                    case DeveloperMenuAction::PlaytestField:command="playtest field";break;
+                    case DeveloperMenuAction::PlaytestTv:command="playtest tv";break;
+                    case DeveloperMenuAction::PlaytestTvEnter:command="playtest tv-enter";break;
                     case DeveloperMenuAction::None:return;
                 }
                 if(targetPage!=codec.page){
@@ -2480,6 +2485,7 @@ int runEnemyObstructionEvidence(GLFWwindow* window,HostState& host,const std::fi
 }
 
 int runLightingComparisonEvidence(GLFWwindow* window,HostState& host,const std::filesystem::path& outputDirectory,int width,int height,bool machineControlProvided){
+    host.renderer.enableLightingObservation();
     const auto manifestPath=outputDirectory/"manifest.json";
     if(std::filesystem::exists(manifestPath)){std::fprintf(stderr,"EVIDENCE_RUN=PROTOCOL_FAILURE reason=output_exists manifest=%s\n",manifestPath.string().c_str());return 4;}
     std::error_code error;std::filesystem::create_directories(outputDirectory/"frames"/"clean",error);std::filesystem::create_directories(outputDirectory/"frames"/"video",error);
@@ -2510,6 +2516,7 @@ int runLightingComparisonEvidence(GLFWwindow* window,HostState& host,const std::
 }
 
 int runLightingReplayEvidence(GLFWwindow* window,HostState& host,const std::filesystem::path& outputDirectory,int width,int height){
+    host.renderer.enableLightingObservation();
     const auto manifestPath=outputDirectory/"manifest.json";
     if(std::filesystem::exists(manifestPath)){std::fprintf(stderr,"EVIDENCE_RUN=PROTOCOL_FAILURE reason=output_exists manifest=%s\n",manifestPath.string().c_str());return 4;}
     std::error_code error;std::filesystem::create_directories(outputDirectory/"frames"/"clean",error);std::filesystem::create_directories(outputDirectory/"frames"/"video",error);
@@ -2544,6 +2551,7 @@ int runLightingReplayEvidence(GLFWwindow* window,HostState& host,const std::file
 }
 
 int main(int argc, char** argv) {
+    const auto assetRoot = desktopAssetRoot(argv[0]);
     if (hasArg(argc, argv, "--build-identity-json")) {
         printBuildIdentityJson();
         return 0;
@@ -2668,7 +2676,7 @@ int main(int argc, char** argv) {
         return runParityProximityTest();
     }
     if (hasArg(argc, argv, "--model-test")) {
-        return runModelTest(desktopAssetRoot(argv[0]));
+        return runModelTest(assetRoot);
     }
 
     glfwSetErrorCallback(errorCallback);
@@ -2898,7 +2906,6 @@ int main(int argc, char** argv) {
         fixture.localSettings.particles=true;
         fixture.localSettings.fpsCounter=false;
     }
-    const std::filesystem::path assetRoot=desktopAssetRoot(argv[0]);
     host.audio.setAssetRoot(assetRoot/"audio");
 
     glfwSetWindowUserPointer(window, &host);
@@ -2910,7 +2917,7 @@ int main(int argc, char** argv) {
     glfwSetWindowFocusCallback(window, windowFocusCallback);
     glfwSetFramebufferSizeCallback(window, framebufferCallback);
 
-    host.renderer.setAssetRoot(assetRoot/"models");
+    if(!host.renderer.setAssetRoot(assetRoot/"models")) return 1;
     glfwSetWindowTitle(window,"Data");
     // Let the platform compositor pace presentation while gameplay remains fixed
     // at 60 Hz. The renderer interpolates camera state between simulation ticks.

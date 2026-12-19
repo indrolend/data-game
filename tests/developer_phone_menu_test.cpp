@@ -32,6 +32,6 @@ int main() {
     assert(developerMenuEntry(DeveloperCodecState::Page::Root, 0).action == DeveloperMenuAction::OpenStatus);
     assert(developerMenuEntry(DeveloperCodecState::Page::Rendering, 7).action == DeveloperMenuAction::Back);
     assert(developerMenuEntry(DeveloperCodecState::Page::Environment, 4).action == DeveloperMenuAction::Back);
-    assert(developerMenuEntry(DeveloperCodecState::Page::Playtest, 3).action == DeveloperMenuAction::Back);
+    assert(developerMenuEntry(DeveloperCodecState::Page::Playtest, 7).action == DeveloperMenuAction::Back);
     return 0;
 }

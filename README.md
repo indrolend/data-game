@@ -1,6 +1,6 @@
 # Digital Breakdown
 
-A native C++ action game with a desktop renderer and a separate Godot presentation integration. The native simulation is the gameplay authority; presentation adapters consume it.
+A native C++ action game with a desktop renderer. The native simulation is the gameplay authority.
 
 ## Requirements
 
@@ -39,7 +39,6 @@ For developer-console builds, configure CMake with DB_ENABLE_DEVELOPER_CONSOLE=O
 
 - [game/](game/) — authoritative gameplay simulation.
 - [desktop/](desktop/) — native application and rendering.
-- [godot/](godot/) — Godot integration.
 - [CMakeLists.txt](CMakeLists.txt) — native build and test configuration.
 - [Invoke-DataGame.ps1](Invoke-DataGame.ps1) — development entry point.
 - [AGENTS.md](AGENTS.md) — development execution contract.

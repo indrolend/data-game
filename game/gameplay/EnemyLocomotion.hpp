@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 #pragma once
 
 #include <algorithm>
@@ -348,9 +350,9 @@ inline EnemyLocomotionOutput updateEnemyLocomotion(
     // that the requested gait does not explain (overspeed, shove or lateral
     // drift), otherwise every ordinary forward step continually enters the
     // corrective-step/crouch path.
-    const float requestedAlongTravel = horizontalLength(requestedDirection) > 0.5f
-        ? std::max(0.0f, dot3(input.bodyVelocity, requestedDirection)) : 0.0f;
-    const Vec3 plannedVelocity = requestedDirection
+    const float requestedAlongTravel = horizontalLength(locomotion.feasibleTravelDirection) > 0.5f
+        ? std::max(0.0f, dot3(input.bodyVelocity, locomotion.feasibleTravelDirection)) : 0.0f;
+    const Vec3 plannedVelocity = locomotion.feasibleTravelDirection
         * std::min(requestedSpeed, requestedAlongTravel);
     const Vec3 unexpectedVelocity = input.bodyVelocity - plannedVelocity;
     const Vec3 predictedCom = enemyCapturePoint(
@@ -366,6 +368,11 @@ inline EnemyLocomotionOutput updateEnemyLocomotion(
         ? std::max(0.15f, std::min(1.0f, unexpectedSpeed / 0.90f)) : 1.0f;
     const float urgencyTarget = std::max(0.0f, std::min(
         1.0f, outsideSupport / 0.42f)) * travelRecoveryScale;
+    if (std::getenv("DB_TRACE_RECOVERY"))
+        std::fprintf(stderr,
+            "REC target=%.6f current=%.6f outside=%.6f unexpected=%.6f\n",
+            urgencyTarget, locomotion.recoveryUrgency,
+            outsideSupport, unexpectedSpeed);
     locomotion.recoveryUrgency += (urgencyTarget - locomotion.recoveryUrgency)
         * std::min(1.0f, dt * (urgencyTarget > locomotion.recoveryUrgency ? 13.0f : 4.0f));
     locomotion.crouch += ((locomotion.recoveryUrgency * 0.72f) - locomotion.crouch)
@@ -421,6 +428,8 @@ inline EnemyLocomotionOutput updateEnemyLocomotion(
                 locomotion.stanceTime = 0.0f;
             } else {
                 locomotion.stepCooldown = 0.05f;
+                if (std::getenv("DB_TRACE_RECOVERY"))
+                    std::fprintf(stderr, "REC plan_fail\n");
                 locomotion.recoveryUrgency = std::min(1.0f, locomotion.recoveryUrgency + 0.08f);
             }
         }
@@ -469,6 +478,8 @@ inline EnemyLocomotionOutput updateEnemyLocomotion(
                 swing.phase = EnemyFootPhase::Loading;
             } else {
                 swing.swingProgress += dt;
+                if (std::getenv("DB_TRACE_RECOVERY"))
+                    std::fprintf(stderr, "REC contact_fail\n");
                 locomotion.recoveryUrgency = std::min(1.0f, locomotion.recoveryUrgency + dt * 2.0f);
                 if (swing.swingProgress > 0.18f) {
                     swing.phase = EnemyFootPhase::Planted;

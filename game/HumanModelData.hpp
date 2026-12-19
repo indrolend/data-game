@@ -1,3 +1,4 @@
+#include <cstdlib>
 #pragma once
 
 #include <algorithm>
@@ -230,6 +231,24 @@ struct HumanModelData {
     }
     if (footTargets.active)
       applyFootTargets(output, footTargets, footAnchors, footAnchorTotals);
+  }
+
+
+  void measureFootAnchors(const std::vector<float>& mesh,
+                          float anchors[2][3]) const {
+    ensureFootCorrectionWeights();
+    for(int side=0;side<2;++side){
+      float total=0;
+      for(std::size_t i=0;i<vertices.size();++i){
+        const float w=footAnchorWeights_[side][i];
+        total+=w;
+        for(int k=0;k<3;++k)
+          anchors[side][k]+=mesh[i*3+k]*w;
+      }
+      if(total>0)
+        for(int k=0;k<3;++k)
+          anchors[side][k]/=total;
+    }
   }
 
   void footCorrectionWeights(std::vector<float> &left,
@@ -505,6 +524,7 @@ private:
   static void applyExpressiveness(const HumanModelBone &bone,
                                   const HumanModelExpressiveness &expression,
                                   float *q) {
+    if (std::getenv("DB_NO_EXPRESSION")) return;
     const bool left = rigIsLeftArm(bone), right = rigIsRightArm(bone);
     const RigRegion region = rigRegion(bone);
     const float hit = std::clamp(expression.hitAmount, 0.0f, 1.0f);

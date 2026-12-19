@@ -101,33 +101,6 @@ find_package(OpenGL REQUIRED)
 
 set(DB_GAME_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/game")
 
-option(DB_BUILD_GODOT_PRESENTATION "Build the native-authoritative Godot presentation adapter" OFF)
-if(DB_BUILD_GODOT_PRESENTATION)
-    if(NOT GODOT_CPP_DIR)
-        message(FATAL_ERROR "DB_BUILD_GODOT_PRESENTATION requires -DGODOT_CPP_DIR=<matching godot-cpp checkout>")
-    endif()
-    add_subdirectory("${GODOT_CPP_DIR}" "${CMAKE_BINARY_DIR}/godot-cpp" EXCLUDE_FROM_ALL)
-    add_library(DigitalBreakdownGodot SHARED
-        native/register_types.cpp
-        native/parent_game_node.cpp
-        network/MultiplayerProtocol.cpp
-        "${DB_GAME_ROOT}/Game.cpp")
-    target_include_directories(DigitalBreakdownGodot PRIVATE native network "${DB_GAME_ROOT}")
-    target_compile_features(DigitalBreakdownGodot PRIVATE cxx_std_17)
-    target_link_libraries(DigitalBreakdownGodot PRIVATE godot-cpp)
-    set_target_properties(DigitalBreakdownGodot PROPERTIES
-        PREFIX ""
-        OUTPUT_NAME "digital_breakdown_parent"
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/godot/bin"
-        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/godot/bin")
-    foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-        string(TOUPPER "${config}" upper_config)
-        set_target_properties(DigitalBreakdownGodot PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY_${upper_config} "${CMAKE_CURRENT_SOURCE_DIR}/godot/bin"
-            LIBRARY_OUTPUT_DIRECTORY_${upper_config} "${CMAKE_CURRENT_SOURCE_DIR}/godot/bin")
-    endforeach()
-endif()
-
 add_executable(
     DigitalBreakdown
     desktop/main.cpp
@@ -366,6 +339,11 @@ add_executable(
 )
 target_include_directories(PhoneDisplayStateTest PRIVATE "${DB_GAME_ROOT}")
 target_compile_features(PhoneDisplayStateTest PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(PhoneDisplayStateTest PRIVATE /UNDEBUG)
+else()
+    target_compile_options(PhoneDisplayStateTest PRIVATE -UNDEBUG)
+endif()
 
 add_executable(RoomEnvironmentTest "${CMAKE_CURRENT_SOURCE_DIR}/tests/room_environment_test.cpp")
 target_include_directories(RoomEnvironmentTest PRIVATE "${DB_GAME_ROOT}")
@@ -676,8 +654,9 @@ endif()
 add_custom_command(TARGET DigitalBreakdown POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/desktop/audio" "${DB_RUNTIME_ASSET_DIR}/audio"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/desktop/fonts" "${DB_RUNTIME_ASSET_DIR}/fonts"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/models" "${DB_RUNTIME_ASSET_DIR}/models"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/tv" "${DB_RUNTIME_ASSET_DIR}/tv-gifs")
+    COMMAND ${CMAKE_COMMAND} "-Dsource=${CMAKE_CURRENT_SOURCE_DIR}/models" "-Ddestination=${DB_RUNTIME_ASSET_DIR}/models" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-models.cmake"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/tv" "${DB_RUNTIME_ASSET_DIR}/tv-gifs"
+    VERBATIM)
 
 if(APPLE)
     install(TARGETS DigitalBreakdown BUNDLE DESTINATION .)
@@ -685,7 +664,8 @@ else()
     install(TARGETS DigitalBreakdown RUNTIME DESTINATION DigitalBreakdown)
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/desktop/audio" DESTINATION DigitalBreakdown)
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/desktop/fonts" DESTINATION DigitalBreakdown)
-    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/models/" DESTINATION DigitalBreakdown/models)
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/models/" DESTINATION DigitalBreakdown/models
+        FILES_MATCHING PATTERN "*.dbmesh" PATTERN "*.dbhuman" PATTERN "*.rgb" PATTERN "*.rgba")
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tv/" DESTINATION DigitalBreakdown/tv-gifs)
 endif()
 

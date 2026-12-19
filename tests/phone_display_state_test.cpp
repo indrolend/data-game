@@ -86,6 +86,12 @@ int main() {
     assert(game.state().attractMode);
     assert(game.state().started);
     assert(game.state().phoneDisplay.mode == PhoneDisplayMode::Gameplay);
+    // Presentation time advances once even during live attract simulation.
+    const float noiseBefore=game.state().phoneDisplay.screenNoisePhase;
+    const float powerBefore=game.state().vacuum.power;
+    step(game);
+    assert(std::abs(game.state().phoneDisplay.screenNoisePhase-noiseBefore-
+        (0.08f+powerBefore*0.10f)/60.0f)<0.00001f);
     const unsigned int attractAudioSerial = game.state().audio.nextSerial;
     float previousAttractYaw = game.state().camera.yaw;
     for (int tick = 0; tick < 180; ++tick) {

@@ -29,6 +29,7 @@ enum class DeveloperMenuAction : unsigned char {
     PlaytestRally,
     PlaytestTraversal,
     PlaytestRooms,
+    CaptureFrame, PlaytestSlope, PlaytestField, PlaytestTv, PlaytestTvEnter,
     Back
 };
 
@@ -40,10 +41,10 @@ struct DeveloperMenuEntry {
 inline int developerMenuItemCount(DeveloperCodecState::Page page) {
     switch (page) {
         case DeveloperCodecState::Page::Root: return 5;
-        case DeveloperCodecState::Page::Status: return 6;
+        case DeveloperCodecState::Page::Status: return 7;
         case DeveloperCodecState::Page::Rendering: return 8;
         case DeveloperCodecState::Page::Environment: return 5;
-        case DeveloperCodecState::Page::Playtest: return 4;
+        case DeveloperCodecState::Page::Playtest: return 8;
     }
     return 0;
 }
@@ -56,12 +57,13 @@ inline DeveloperMenuEntry developerMenuEntry(DeveloperCodecState::Page page, int
         {"PLAYTEST LABS", DeveloperMenuAction::OpenPlaytest},
         {"COMMAND CONSOLE", DeveloperMenuAction::OpenConsole}
     }};
-    static constexpr std::array<DeveloperMenuEntry, 6> Status{{
+    static constexpr std::array<DeveloperMenuEntry, 7> Status{{
         {"STATE SNAPSHOT", DeveloperMenuAction::StateShow},
         {"COLLIDERS: TOGGLE", DeveloperMenuAction::CollidersToggle},
         {"BATTERY: FULL", DeveloperMenuAction::BatteryFull},
         {"SOUL: SPAWN", DeveloperMenuAction::SoulSpawn},
         {"ENEMIES: TOGGLE", DeveloperMenuAction::EnemiesToggle},
+        {"CAPTURE FRAME", DeveloperMenuAction::CaptureFrame},
         {"BACK", DeveloperMenuAction::Back}
     }};
     static constexpr std::array<DeveloperMenuEntry, 8> Rendering{{
@@ -81,10 +83,14 @@ inline DeveloperMenuEntry developerMenuEntry(DeveloperCodecState::Page page, int
         {"REROLL ROOM", DeveloperMenuAction::RoomReroll},
         {"BACK", DeveloperMenuAction::Back}
     }};
-    static constexpr std::array<DeveloperMenuEntry, 4> Playtest{{
+    static constexpr std::array<DeveloperMenuEntry, 8> Playtest{{
         {"RALLY LAB", DeveloperMenuAction::PlaytestRally},
         {"TRAVERSAL LAB", DeveloperMenuAction::PlaytestTraversal},
         {"ROOM INSPECTOR", DeveloperMenuAction::PlaytestRooms},
+        {"SLOPE LAB", DeveloperMenuAction::PlaytestSlope},
+        {"FIELD FIXTURE", DeveloperMenuAction::PlaytestField},
+        {"TV ENTRANCE", DeveloperMenuAction::PlaytestTv},
+        {"ENTER TV ROOM", DeveloperMenuAction::PlaytestTvEnter},
         {"BACK", DeveloperMenuAction::Back}
     }};
 

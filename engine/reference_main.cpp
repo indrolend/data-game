@@ -4,6 +4,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
+#include <sstream>
+#include <map>
 
 namespace {
 
@@ -34,9 +37,157 @@ data_engine::Command commandForFrame(int frame) {
     return command;
 }
 
+
+int interactive() {
+    using namespace data_engine;
+    DataEngine engine;
+    std::map<int, DataEngine::Checkpoint> checkpoints;
+    engine.startGeneratedScenario(424242, 3);
+
+    auto observe = [&]() {
+        const auto o = engine.observe();
+        const auto& p = engine.authoritativeState().player;
+        std::printf(
+            "{\"ok\":true,\"frame\":%d,\"room\":%d,"
+            "\"souls\":%d,\"battery\":%.9g,"
+            "\"position\":[%.9g,%.9g,%.9g],"
+            "\"velocity\":[%.9g,%.9g,%.9g],"
+            "\"dead\":%s,\"digest\":\"%s\"}\n",
+            o.frame, o.room, o.souls, p.battery,
+            p.pos.x, p.pos.y, p.pos.z,
+            p.vel.x, p.vel.y, p.vel.z,
+            o.dead ? "true" : "false",
+            o.stateDigest.c_str());
+    };
+
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        std::istringstream in(line);
+        std::string op;
+        in >> op;
+        if (op == "quit") break;
+
+        if (op == "observe") {
+            observe();
+        } else if (op == "generate") {
+            int seed, room;
+            if (in >> seed >> room) {
+                engine.startGeneratedScenario(seed, room);
+                observe();
+            } else std::puts("{\"ok\":false}");
+        } else if (op == "checkpoint") {
+            int id;
+            if (in >> id) {
+                checkpoints.insert_or_assign(id, engine.checkpoint());
+                std::puts("{\"ok\":true}");
+            } else std::puts("{\"ok\":false}");
+        } else if (op == "restore") {
+            int id;
+            if (in >> id && checkpoints.count(id)) {
+                engine.restore(checkpoints.at(id));
+                observe();
+            } else std::puts("{\"ok\":false}");
+        } else if (op == "step") {
+            int ticks;
+            Command c;
+            if (in >> ticks >> c.moveX >> c.moveZ
+                   >> c.lookX >> c.lookY
+                   >> c.vacuum >> c.sprint >> c.jump
+                   >> c.melee >> c.shoot >> c.cameraToggle
+                   && ticks >= 0) {
+                for (int i = 0; i < ticks; ++i)
+                    engine.step(c);
+                observe();
+            } else std::puts("{\"ok\":false}");
+
+        } else if (op == "read") {
+            const auto& w = engine.authoritativeState();
+            std::string field;
+            in >> field;
+
+            auto vec = [](const Vec3& v) {
+                std::printf("[%.9g,%.9g,%.9g]", v.x,v.y,v.z);
+            };
+
+            if (field == "targets") {
+                std::printf("{\"ok\":true,\"targets\":[");
+                bool first = true;
+                for (size_t i=0; i<w.targets.size(); ++i) {
+                    const auto& t = w.targets[i];
+                    if (!t.alive && !t.slurpable) continue;
+                    std::printf("%s{\"id\":%zu,\"position\":",
+                                first?"":",",i);
+                    vec(t.pos);
+                    std::printf(",\"velocity\":");
+                    vec(t.vel);
+                    std::printf(
+                        ",\"alive\":%s,\"armor\":%.9g,"
+                        "\"health\":%.9g,\"yaw\":%.9g,"
+                        "\"visibility\":%.9g,\"pitch_q\":%d,"
+                        "\"roll_q\":%d,\"head_yaw_q\":%d,"
+                        "\"head_pitch_q\":%d,\"contacts_q\":%u}",
+                        t.alive?"true":"false",t.armor,t.health,
+                        t.visualYaw,t.visibility,
+                        int(t.bodyPitchQuantized),
+                        int(t.bodyRollQuantized),
+                        int(t.headYaw),int(t.headPitch),
+                        unsigned(t.footContactNibbles));
+                    first=false;
+                }
+                std::puts("]}");
+            } else if (field == "colliders") {
+                std::printf("{\"ok\":true,\"colliders\":[");
+                for (int i=0;i<w.roomColliderCount;++i) {
+                    const auto& c=w.roomColliders[i];
+                    std::printf(
+                        "%s{\"id\":%d,\"min\":[%.9g,%.9g,%.9g],"
+                        "\"max\":[%.9g,%.9g,%.9g]}",
+                        i?",":"",i,c.minX,c.bottomY,c.minZ,
+                        c.maxX,c.topY,c.maxZ);
+                }
+                std::puts("]}");
+            } else if (field == "phone") {
+                const auto& t=w.phoneTransform;
+                std::printf("{\"ok\":true,\"position\":");
+                vec(t.position);
+                std::printf(",\"center\":"); vec(t.screenCenter);
+                std::printf(",\"right\":"); vec(t.screenRight);
+                std::printf(",\"up\":"); vec(t.screenUp);
+                std::printf(",\"normal\":"); vec(t.screenNormal);
+                std::printf(",\"pull\":"); vec(t.vacuumPullPoint);
+                std::puts("}");
+            } else if (field == "random") {
+                std::printf(
+                    "{\"ok\":true,\"seed\":%d,\"state\":%u}\n",
+                    w.roomSeed,w.flowerRandomState);
+            } else {
+                std::puts("{\"ok\":false,\"error\":\"unknown field\"}");
+            }
+        } else if (op == "events") {
+            std::printf("{\"ok\":true,\"events\":[");
+            bool first = true;
+            for (const auto& e : engine.events()) {
+                std::printf(
+                    "%s{\"event\":\"%s\",\"frame\":%d,\"value\":%d}",
+                    first ? "" : ",",
+                    DataEngine::eventName(e.type), e.frame, e.value);
+                first = false;
+            }
+            std::puts("]}");
+        } else {
+            std::puts("{\"ok\":false,\"error\":\"unknown operation\"}");
+        }
+        std::fflush(stdout);
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--interactive") == 0)
+        return interactive();
+
     const int seed = integerArgument(argc, argv, "--seed", 424242);
     const int room = integerArgument(argc, argv, "--room", 3);
     const int frames = integerArgument(argc, argv, "--frames", 240);

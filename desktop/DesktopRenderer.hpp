@@ -20,7 +20,7 @@ class DesktopRenderer {
 public:
     static void drawBox(const Vec3& position, const Vec3& scale, float pitch, float yaw, float roll, float r, float g, float b, float a = 1.0f);
     static void drawBox(const Vec3& position, const Vec3& scale, const Quat& orientation, float r, float g, float b, float a=1.0f);
-    void setAssetRoot(const std::filesystem::path& root);
+    bool setAssetRoot(const std::filesystem::path& root);
     void resize(int width, int height);
     void setHudVisible(bool visible);
     void setAtmosphereProfile(render_contract::AtmosphereProfile profile);
@@ -33,13 +33,13 @@ public:
     const ShadowObservation& lastShadowObservation() const { return shadowObservation_; }
     render_contract::SceneAtmosphere resolvedAtmosphere(const GameState& state) const;
     void draw(const GameState& state, const DeveloperCodecState* codec=nullptr) const;
+    void enableLightingObservation() { lightingObservationEnabled_ = true; }
     const lighting_evidence::RendererLightingObservation& lastLightingObservation() const { return lightingObservation_; }
 
 private:
     static void drawFacetedRock(const room_environment::EnvironmentPropSpec& prop, int roomSeed, int roomIndex, int propIndex, float zOffset, const VisualColor& color, unsigned int texture=0, float textureWorldScale=1.0f);
     static void drawSlopeWedge(const SlopeSupport& slope, float zOffset, const VisualColor& color);
     static void drawTaperedSegment(const Vec3& start,const Vec3& end,float startRadius,float endRadius,const VisualColor& color,int sides=8);
-    static void drawFacetedCanopy(const Vec3& center,const Vec3& size,float yaw,const VisualColor& color,unsigned int seed);
     TvGifWall tvGifWall_;
     mutable int width_ = 1280;
     mutable int height_ = 720;
@@ -84,6 +84,7 @@ private:
     render_contract::RuntimeLightingControl lightingControl_{};
     render_contract::RuntimeShadowControl shadowControl_{};
     mutable ShadowObservation shadowObservation_{};
+    bool lightingObservationEnabled_ = false;
     mutable lighting_evidence::RendererLightingObservation lightingObservation_{};
     mutable unsigned int shadowFramebuffer_ = 0;
     mutable unsigned int shadowDepthTexture_ = 0;
