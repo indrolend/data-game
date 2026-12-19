@@ -59,6 +59,26 @@ int main(){
     SoulProjectileLifecycleAccess::bullets(floor,kDt);
     ok&=fb.alive&&fb.dropped&&near(speed(fb.vel),0.0f)&&fb.soul.id==77;
 
+
+    for (const float y : {0.05f, -0.05f}) {
+        auto contact = std::make_unique<Game>();
+        isolate(*contact);
+        auto& cube = soul(*contact, 915);
+        cube.pos = {0.0f, y, 0.0f};
+        cube.vel = {0.0f, -4.0f, 0.0f};
+        SoulProjectileLifecycleAccess::bullets(*contact, kDt);
+
+        const bool passed = cube.alive && cube.soul.id == 915 &&
+            (y > 0.0f
+                ? cube.dropped && cube.pos.y > y && near(speed(cube.vel), 0.0f)
+                : !cube.dropped && cube.pos.y < y);
+
+        std::printf("SOUL_CONTACT %s %s y=%.3f dropped=%d\n",
+            y > 0.0f ? "shallow" : "underneath",
+            passed ? "PASS" : "FAIL", cube.pos.y, cube.dropped);
+        ok &= passed;
+    }
+
     auto abyss = std::make_unique<Game>();
     isolate(*abyss);
     auto& fallen = soul(*abyss, 911);
