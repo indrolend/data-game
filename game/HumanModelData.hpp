@@ -8,6 +8,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 struct HumanModelVertex {
   float position[3];
@@ -51,12 +52,13 @@ struct HumanModelFootTargets {
 
 struct HumanModelData {
   std::vector<HumanModelVertex> vertices;
+  std::vector<std::uint32_t> indices;
   std::vector<HumanModelBone> bones;
   std::vector<HumanModelPose> poses;
   unsigned int frameCount = 0;
   float minY = 0, unitScale = 1,
         color[4]{0.60382736f, 0.60382736f, 0.60382736f, 1};
-  float bindMatrix[16]{}, bindMatrixInverse[16]{}, rootParentMatrix[16]{};
+  float rootParentMatrix[16]{};
 
   bool load(const std::string &path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
@@ -86,8 +88,9 @@ struct HumanModelData {
     if (vertexCount > 100000u || boneCount > 256u || frameCount == 0 ||
         frameCount > 240u)
       return false;
+    float bindMatrix[16], discardedInverse[16];
     if (!take(&minY, 4) || !take(&unitScale, 4) || !take(color, 16) ||
-        !take(bindMatrix, 64) || !take(bindMatrixInverse, 64) ||
+        !take(bindMatrix, 64) || !take(discardedInverse, 64) ||
         !take(rootParentMatrix, 64))
       return false;
     vertices.resize(vertexCount);
@@ -116,45 +119,48 @@ struct HumanModelData {
       for (int k = 0; k < 4; ++k)
         if (v.bones[k] >= boneCount && v.weights[k] > 0)
           return false;
-    return valid();
+    if (!valid()) return false;
+    prepareBindSpace(bindMatrix);
+    return true;
   }
+
+  void prepareBindSpace(const float *bindMatrix) {
+    for (auto &vertex : vertices) {
+      float bound[3];
+      point(bindMatrix, vertex.position, bound);
+      std::copy(bound, bound + 3, vertex.position);
+    }
+
+    static_assert(sizeof(HumanModelVertex) == 36);
+    std::unordered_map<std::string, std::uint32_t> lookup;
+    std::vector<HumanModelVertex> unique;
+    indices.clear();
+    indices.reserve(vertices.size());
+
+    for (const auto &vertex : vertices) {
+      const std::string key(
+          reinterpret_cast<const char *>(&vertex), sizeof(vertex));
+      const auto result = lookup.emplace(
+          key, static_cast<std::uint32_t>(unique.size()));
+      if (result.second)
+        unique.push_back(vertex);
+      indices.push_back(result.first->second);
+    }
+
+    vertices = std::move(unique);
+    for (int side = 0; side < 2; ++side) {
+      footCorrections_[side].clear();
+      footAnchors_[side].clear();
+      footAnchorTotals_[side]=0.0f;
+    }
+    prepareFootInfluences();
+  }
+
   bool valid() const {
     return !vertices.empty() && !bones.empty() &&
            poses.size() == static_cast<std::size_t>(frameCount) * bones.size();
   }
 
-  void localPose(float animationTime, float attackTimer, int attackVariant,
-                 std::vector<float> &output,
-                 const HumanModelExpressiveness &expressiveness = {}) const {
-    output.clear();
-    if (!valid()) return;
-    const std::size_t boneCount = bones.size();
-    const float frame = std::fmod(std::max(0.0f, animationTime) *
-                                      static_cast<float>(frameCount),
-                                  static_cast<float>(frameCount));
-    const unsigned int f0 = static_cast<unsigned int>(frame) % frameCount;
-    const unsigned int f1 = (f0 + 1) % frameCount;
-    const float blend = frame - static_cast<float>(f0);
-    output.resize(boneCount * 16u);
-    for (std::size_t i = 0; i < boneCount; ++i) {
-      const HumanModelPose &a = poses[static_cast<std::size_t>(f0) * boneCount + i];
-      const HumanModelPose &b = poses[static_cast<std::size_t>(f1) * boneCount + i];
-      float p[3], s[3], q[4];
-      for (int k = 0; k < 3; ++k) {
-        p[k] = a.position[k] + (b.position[k] - a.position[k]) * blend;
-        s[k] = a.scale[k] + (b.scale[k] - a.scale[k]) * blend;
-      }
-      slerp(a.quaternion, b.quaternion, blend, q);
-      if (attackTimer > 0.0f) applyAttack(bones[i], attackTimer, attackVariant, q);
-      applyExpressiveness(bones[i], expressiveness, q);
-      compose(p, q, s, output.data() + i * 16u);
-      if (bones[i].parent < 0) {
-        float root[16];
-        multiply(root, rootParentMatrix, output.data() + i * 16u);
-        std::copy(root, root + 16, output.data() + i * 16u);
-      }
-    }
-  }
 
   void skin(float animationTime, float attackTimer, int attackVariant,
             std::vector<float> &output,
@@ -198,13 +204,10 @@ struct HumanModelData {
         multiply(world, rootParentMatrix, local);
       multiply(skinMatrices.data() + i * 16u, world, bones[i].inverse);
     }
-    if (footTargets.active)
-      ensureFootCorrectionWeights();
-    float footAnchors[2][3]{}, footAnchorTotals[2]{};
+    float footAnchors[2][3]{};
     output.resize(vertices.size() * 3u);
     for (std::size_t i = 0; i < vertices.size(); ++i) {
-      float bound[3];
-      point(bindMatrix, vertices[i].position, bound);
+      const float *bound = vertices[i].position;
       float sum[3]{0, 0, 0};
       for (int k = 0; k < 4; ++k) {
         const float w = vertices[i].weights[k];
@@ -220,114 +223,31 @@ struct HumanModelData {
       output[i * 3] = sum[0] * unitScale;
       output[i * 3 + 1] = (sum[1] - minY) * unitScale;
       output[i * 3 + 2] = sum[2] * unitScale;
-      if (footTargets.active) {
-        for (int side = 0; side < 2; ++side) {
-          const float weight=footAnchorWeights_[side][i];
-          footAnchorTotals[side]+=weight;
-          for(int axis=0;axis<3;++axis)
-            footAnchors[side][axis]+=output[i*3u+axis]*weight;
-        }
-      }
     }
-    if (footTargets.active)
-      applyFootTargets(output, footTargets, footAnchors, footAnchorTotals);
+    if (footTargets.active) {
+      for (int side=0;side<2;++side)
+        for (const auto &entry : footAnchors_[side])
+          for (int axis=0;axis<3;++axis)
+            footAnchors[side][axis]+=
+                output[entry.index*3u+axis]*entry.weight;
+      applyFootTargets(output, footTargets, footAnchors, footAnchorTotals_);
+    }
   }
 
 
   void measureFootAnchors(const std::vector<float>& mesh,
                           float anchors[2][3]) const {
-    ensureFootCorrectionWeights();
     for(int side=0;side<2;++side){
-      float total=0;
-      for(std::size_t i=0;i<vertices.size();++i){
-        const float w=footAnchorWeights_[side][i];
-        total+=w;
+      for(const auto& entry : footAnchors_[side])
         for(int k=0;k<3;++k)
-          anchors[side][k]+=mesh[i*3+k]*w;
-      }
-      if(total>0)
+          anchors[side][k]+=mesh[entry.index*3u+k]*entry.weight;
+      if(footAnchorTotals_[side]>0.0f)
         for(int k=0;k<3;++k)
-          anchors[side][k]/=total;
+          anchors[side][k]/=footAnchorTotals_[side];
     }
   }
 
-  void footCorrectionWeights(std::vector<float> &left,
-                             std::vector<float> &right) const {
-    ensureFootCorrectionWeights();
-    left = footCorrectionWeights_[0];
-    right = footCorrectionWeights_[1];
-  }
 
-  void footCorrections(float animationTime, float attackTimer, int attackVariant,
-                       const HumanModelExpressiveness &expressiveness,
-                       const HumanModelFootTargets &targets,
-                       float corrections[2][3]) const {
-    std::fill(&corrections[0][0], &corrections[0][0] + 6, 0.0f);
-    if (!valid() || !targets.active) return;
-    ensureFootCorrectionWeights();
-    const std::size_t boneCount = bones.size();
-    const float frame = std::fmod(std::max(0.0f, animationTime) *
-        static_cast<float>(frameCount), static_cast<float>(frameCount));
-    const unsigned int f0 = static_cast<unsigned int>(frame) % frameCount;
-    const unsigned int f1 = (f0 + 1) % frameCount;
-    const float blend = frame - static_cast<float>(f0);
-    std::vector<float> worlds(boneCount * 16u), skinMatrices(boneCount * 16u);
-    for (std::size_t i = 0; i < boneCount; ++i) {
-      const HumanModelPose &a = poses[static_cast<std::size_t>(f0) * boneCount + i];
-      const HumanModelPose &b = poses[static_cast<std::size_t>(f1) * boneCount + i];
-      float p[3], s[3], q[4];
-      for (int k = 0; k < 3; ++k) {
-        p[k] = a.position[k] + (b.position[k] - a.position[k]) * blend;
-        s[k] = a.scale[k] + (b.scale[k] - a.scale[k]) * blend;
-      }
-      slerp(a.quaternion, b.quaternion, blend, q);
-      if (attackTimer > 0.0f) applyAttack(bones[i], attackTimer, attackVariant, q);
-      applyExpressiveness(bones[i], expressiveness, q);
-      float local[16]; compose(p, q, s, local);
-      float *world = worlds.data() + i * 16u;
-      if (bones[i].parent >= 0)
-        multiply(world, worlds.data() + static_cast<std::size_t>(bones[i].parent) * 16u, local);
-      else multiply(world, rootParentMatrix, local);
-      multiply(skinMatrices.data() + i * 16u, world, bones[i].inverse);
-    }
-    float anchors[2][3]{}, totals[2]{};
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-      if (footAnchorWeights_[0][i] <= 0.0f && footAnchorWeights_[1][i] <= 0.0f) continue;
-      float bound[3], sum[3]{};
-      point(bindMatrix, vertices[i].position, bound);
-      for (int k = 0; k < 4; ++k) {
-        const float weight = vertices[i].weights[k];
-        if (weight <= 0.0f) continue;
-        float transformed[3];
-        point(skinMatrices.data() + static_cast<std::size_t>(vertices[i].bones[k]) * 16u,
-              bound, transformed);
-        for (int axis = 0; axis < 3; ++axis) sum[axis] += transformed[axis] * weight;
-      }
-      const float position[3]{sum[0] * unitScale, (sum[1] - minY) * unitScale,
-                              sum[2] * unitScale};
-      for (int side = 0; side < 2; ++side) {
-        const float weight = footAnchorWeights_[side][i];
-        totals[side] += weight;
-        for (int axis = 0; axis < 3; ++axis) anchors[side][axis] += position[axis] * weight;
-      }
-    }
-    const float *desired[2]{targets.left, targets.right};
-    for (int side = 0; side < 2; ++side) {
-      if (totals[side] <= 0.001f) continue;
-      float magnitudeSquared = 0.0f;
-      for (int axis = 0; axis < 3; ++axis) {
-        anchors[side][axis] /= totals[side];
-        corrections[side][axis] = desired[side][axis] - anchors[side][axis];
-        magnitudeSquared += corrections[side][axis] * corrections[side][axis];
-      }
-      const float magnitude = std::sqrt(magnitudeSquared);
-      if (magnitude > 0.16f)
-        for (float &component : corrections[side]) component *= 0.16f / magnitude;
-      const float contact = std::clamp(side == 0 ? targets.leftContact : targets.rightContact,
-                                       0.0f, 1.0f);
-      for (float &component : corrections[side]) component *= 0.20f + contact * 0.80f;
-    }
-  }
 
 private:
   static void multiply(float *out, const float *a, const float *b) {
@@ -458,36 +378,48 @@ private:
   static bool rigIsLeftArm(const HumanModelBone &bone) { return bone.flags & 4; }
   static bool rigIsRightArm(const HumanModelBone &bone) { return bone.flags & 8; }
 
-  mutable std::vector<float> footCorrectionWeights_[2];
-  mutable std::vector<float> footAnchorWeights_[2];
+  struct FootInfluence {
+    std::uint32_t index;
+    float weight;
+  };
 
-  void ensureFootCorrectionWeights() const {
-    if(footCorrectionWeights_[0].size()==vertices.size()
-        &&footCorrectionWeights_[1].size()==vertices.size())return;
-    for(int side=0;side<2;++side){
-      footCorrectionWeights_[side].assign(vertices.size(),0.0f);
-      footAnchorWeights_[side].assign(vertices.size(),0.0f);
-    }
-    for (std::size_t vertexIndex = 0; vertexIndex < vertices.size(); ++vertexIndex) {
-      for (int influence = 0; influence < 4; ++influence) {
-        const float weight = vertices[vertexIndex].weights[influence];
-        if (weight <= 0.0f)
-          continue;
-        const HumanModelBone &bone = bones[vertices[vertexIndex].bones[influence]];
-        const RigRegion region = rigRegion(bone);
-        if (bone.side == 0)
-          continue;
-        const int side = bone.side < 0 ? 0 : 1;
-        if(region==RigFoot||region==RigToe)
-          footAnchorWeights_[side][vertexIndex]+=weight;
-        // Contact correction is strongest below the ankle. Large weighted
-        // translations on the shin were visually bending the calf sideways;
-        // the authored thigh/knee rotations now carry almost all of the leg.
-        const float gain = region == RigFoot || region == RigToe ? 1.0f
-            : region == RigShin ? 0.22f : region == RigThigh ? 0.055f : 0.0f;
-        footCorrectionWeights_[side][vertexIndex]+=weight*gain;
+  std::vector<FootInfluence> footCorrections_[2];
+  std::vector<FootInfluence> footAnchors_[2];
+  float footAnchorTotals_[2]{};
+
+  void prepareFootInfluences() {
+    std::vector<float> anchorWeights[2];
+    for (auto &weights : anchorWeights)
+      weights.resize(vertices.size());
+
+    for (std::size_t i=0;i<vertices.size();++i) {
+      float correction[2]{};
+      for (int k=0;k<4;++k) {
+        const float weight=vertices[i].weights[k];
+        if (weight<=0.0f) continue;
+        const auto &bone=bones[vertices[i].bones[k]];
+        if (bone.side==0) continue;
+        const int side=bone.side<0?0:1;
+        const auto region=rigRegion(bone);
+        if (region==RigFoot||region==RigToe)
+          anchorWeights[side][i]+=weight;
+        const float gain=region==RigFoot||region==RigToe?1.0f
+            :region==RigShin?0.22f:region==RigThigh?0.055f:0.0f;
+        correction[side]+=weight*gain;
       }
+      for (int side=0;side<2;++side)
+        if (correction[side]>0.0f)
+          footCorrections_[side].push_back(
+              {static_cast<std::uint32_t>(i),correction[side]});
     }
+
+    for (const auto i : indices)
+      for (int side=0;side<2;++side) {
+        const float weight=anchorWeights[side][i];
+        if (weight<=0.0f) continue;
+        footAnchors_[side].push_back({i,weight});
+        footAnchorTotals_[side]+=weight;
+      }
   }
 
   void applyFootTargets(std::vector<float> &output,
@@ -511,12 +443,12 @@ private:
     }
     const float contacts[2]{std::clamp(targets.leftContact, 0.0f, 1.0f),
                             std::clamp(targets.rightContact, 0.0f, 1.0f)};
-    for (std::size_t vertexIndex = 0; vertexIndex < vertices.size(); ++vertexIndex) {
-      for (int side = 0; side < 2; ++side) {
-        const float authority = footCorrectionWeights_[side][vertexIndex]
-            * (0.20f + contacts[side] * 0.80f);
-        for (int axis = 0; axis < 3; ++axis)
-          output[vertexIndex * 3u + axis] += corrections[side][axis] * authority;
+    for (int side=0;side<2;++side) {
+      const float contact=0.20f+contacts[side]*0.80f;
+      for (const auto &entry : footCorrections_[side]) {
+        const float authority=entry.weight*contact;
+        for (int axis=0;axis<3;++axis)
+          output[entry.index*3u+axis]+=corrections[side][axis]*authority;
       }
     }
   }

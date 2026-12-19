@@ -1228,18 +1228,6 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
         }
     }
 
-    // Model-file materials are deliberately not authoritative here: the source
-    // asset is pale and made enemies read as unstyled mannequins. Gameplay
-    // actors belong to Data's dark shell / bright signal value hierarchy.
-    const VisualColor base=enemyShellColor(target.brute,target.attackVariant,0);const VisualColor damageColor=humanDamageSurfaceColor(base,setting,target.armor,target.brute?4.0f:2.0f,target.slurpable,target.hitFlash);
-    const float searchSignal=reaction.searchAmount*reaction.awareness*(0.12f+reaction.uncertainty*0.10f);
-    const float threatSignal=reaction.commitment*reaction.awareness*0.22f;
-    const float fractureSignal=reaction.disruption*0.16f;
-    const VisualColor signalColor{
-        damageColor.r+(VisualIdentity::ElectricCyan.r-damageColor.r)*searchSignal+(VisualIdentity::ElectricMagenta.r-damageColor.r)*threatSignal+(VisualIdentity::WarmGold.r-damageColor.r)*fractureSignal,
-        damageColor.g+(VisualIdentity::ElectricCyan.g-damageColor.g)*searchSignal+(VisualIdentity::ElectricMagenta.g-damageColor.g)*threatSignal+(VisualIdentity::WarmGold.g-damageColor.g)*fractureSignal,
-        damageColor.b+(VisualIdentity::ElectricCyan.b-damageColor.b)*searchSignal+(VisualIdentity::ElectricMagenta.b-damageColor.b)*threatSignal+(VisualIdentity::WarmGold.b-damageColor.b)*fractureSignal};
-    const bool parryCue=target.attackTimer>0&&attackT>=0.22f&&attackT<=0.46f;const float cue=parryCue?(0.10f+0.05f*std::sin(time*28.0f)):0.0f;const float cueColor[4]={signalColor.r+(0.55f-signalColor.r)*cue,signalColor.g+(0.96f-signalColor.g)*cue,signalColor.b+(1.0f-signalColor.b)*cue,humanModel_.color[3]};
     glPushMatrix();glTranslatef(root.x,root.y,root.z);glMultMatrixf(matrix);const float weird=std::getenv("DB_WEIRD")?100.0f:1.0f;
     const float paper=weird>1.0f
         ? clampf(reaction.searchAmount*0.85f+reaction.vacuumPullAmount,0.0f,0.98f)
@@ -1250,9 +1238,76 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
     glScalef(
         pose.scale*exaggerate(pose.expressiveScale.x),
         pose.scale*exaggerate(pose.expressiveScale.y),
-        pose.scale*exaggerate(pose.expressiveScale.z)*(1.0f-paper));if(shadow)glColor4f(0.012f,0.018f,0.022f,0.28f);else gradedColor(cueColor[0],cueColor[1],cueColor[2],cueColor[3]);glBegin(GL_TRIANGLES);
-    const float thinning=humanShellThinningAmount(target.armor,target.brute?4.0f:2.0f,target.slurpable);
-    for(std::size_t i=0;i+8<vertices.size();i+=9){const std::size_t triangle=i/9;const Vec3 rawA{vertices[i],vertices[i+1],vertices[i+2]},rawB{vertices[i+3],vertices[i+4],vertices[i+5]},rawC{vertices[i+6],vertices[i+7],vertices[i+8]},center=(rawA+rawB+rawC)*(1.0f/3.0f);if(humanShellTriangleMissingTowardCrit(triangle,thinning,center))continue;const Vec3 a=humanShellAbsorbTowardCrit(rawA,triangle,thinning),b=humanShellAbsorbTowardCrit(rawB,triangle,thinning),c=humanShellAbsorbTowardCrit(rawC,triangle,thinning);if(!shadow){Vec3 n{};triangle_geometry::faceNormal(a,b,c,n);glNormal3f(n.x,n.y,n.z);}glVertex3f(a.x,a.y,a.z);glVertex3f(b.x,b.y,b.z);glVertex3f(c.x,c.y,c.z);}glEnd();glPopMatrix();
+        pose.scale*exaggerate(pose.expressiveScale.z)*(1.0f-paper));
+    if(shadow){
+        glColor4f(0.012f,0.018f,0.022f,0.28f);
+    }else{
+        // Model-file materials are deliberately not authoritative here: the source
+        // asset is pale and made enemies read as unstyled mannequins. Gameplay
+        // actors belong to Data's dark shell / bright signal value hierarchy.
+        const VisualColor base=enemyShellColor(target.brute,target.attackVariant,0);const VisualColor damageColor=humanDamageSurfaceColor(base,setting,target.armor,target.brute?4.0f:2.0f,target.slurpable,target.hitFlash);
+        const float searchSignal=reaction.searchAmount*reaction.awareness*(0.12f+reaction.uncertainty*0.10f);
+        const float threatSignal=reaction.commitment*reaction.awareness*0.22f;
+        const float fractureSignal=reaction.disruption*0.16f;
+        const VisualColor signalColor{
+            damageColor.r+(VisualIdentity::ElectricCyan.r-damageColor.r)*searchSignal+(VisualIdentity::ElectricMagenta.r-damageColor.r)*threatSignal+(VisualIdentity::WarmGold.r-damageColor.r)*fractureSignal,
+            damageColor.g+(VisualIdentity::ElectricCyan.g-damageColor.g)*searchSignal+(VisualIdentity::ElectricMagenta.g-damageColor.g)*threatSignal+(VisualIdentity::WarmGold.g-damageColor.g)*fractureSignal,
+            damageColor.b+(VisualIdentity::ElectricCyan.b-damageColor.b)*searchSignal+(VisualIdentity::ElectricMagenta.b-damageColor.b)*threatSignal+(VisualIdentity::WarmGold.b-damageColor.b)*fractureSignal};
+        const bool parryCue=target.attackTimer>0&&attackT>=0.22f&&attackT<=0.46f;const float cue=parryCue?(0.10f+0.05f*std::sin(time*28.0f)):0.0f;const float cueColor[4]={signalColor.r+(0.55f-signalColor.r)*cue,signalColor.g+(0.96f-signalColor.g)*cue,signalColor.b+(1.0f-signalColor.b)*cue,humanModel_.color[3]};
+        gradedColor(cueColor[0],cueColor[1],cueColor[2],cueColor[3]);
+    }
+    const float thinning=humanShellThinningAmount(
+        target.armor,target.brute?4.0f:2.0f,target.slurpable);
+    if(shadow && thinning<=0.0f){
+        glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glVertexPointer(3,GL_FLOAT,0,vertices.data());
+        glDrawElements(GL_TRIANGLES,
+            static_cast<GLsizei>(humanModel_.indices.size()),
+            GL_UNSIGNED_INT,humanModel_.indices.data());
+        glPopClientAttrib();
+        glPopMatrix();
+        return;
+    }
+    glBegin(GL_TRIANGLES);
+    const Vec3 critCenter=humanShellCritCenter();
+    const float shellAbsorption=
+        smoothStep01(clampf(thinning/0.44f,0.0f,1.0f))*0.075f;
+    const auto& indices=humanModel_.indices;
+    const auto vertexAt=[&](std::uint32_t index){
+        const std::size_t offset=static_cast<std::size_t>(index)*3u;
+        return Vec3{vertices[offset],vertices[offset+1],vertices[offset+2]};
+    };
+    for(std::size_t i=0;i+2<indices.size();i+=3){
+        Vec3 a=vertexAt(indices[i]);
+        Vec3 b=vertexAt(indices[i+1]);
+        Vec3 c=vertexAt(indices[i+2]);
+        if(thinning>0.0f){
+            const std::size_t triangle=i/3;
+            const Vec3 center=(a+b+c)*(1.0f/3.0f);
+            const float sample=humanShellTriangleDataSample(triangle);
+            const float threshold=clampf(
+                thinning*(0.56f+humanShellCritInfluence(center)*1.20f),
+                0.0f,0.72f);
+            if(sample<threshold)continue;
+            if(thinning>0.001f){
+                const float channel=0.30f+(1.0f-sample)*0.70f;
+                const float absorption=shellAbsorption*channel;
+                a=a+(critCenter-a)*absorption;
+                b=b+(critCenter-b)*absorption;
+                c=c+(critCenter-c)*absorption;
+            }
+        }
+        if(!shadow){
+            Vec3 n{};
+            triangle_geometry::faceNormal(a,b,c,n);
+            glNormal3f(n.x,n.y,n.z);
+        }
+        glVertex3f(a.x,a.y,a.z);
+        glVertex3f(b.x,b.y,b.z);
+        glVertex3f(c.x,c.y,c.z);
+    }
+    glEnd();glPopMatrix();
 }
 
 void DesktopRenderer::drawEnemyReactionBillboard(const GameState& state,const TargetState& target){

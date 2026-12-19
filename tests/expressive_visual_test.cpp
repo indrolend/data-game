@@ -68,7 +68,7 @@ int main() {
     HumanModelData model;
     model.frameCount=1;model.unitScale=1.0f;model.minY=0.0f;
     const auto identity=[](float* matrix){for(int i=0;i<16;++i)matrix[i]=i%5==0?1.0f:0.0f;};
-    identity(model.bindMatrix);identity(model.bindMatrixInverse);identity(model.rootParentMatrix);
+    identity(model.rootParentMatrix);
     model.bones.resize(2);model.poses.resize(2);model.vertices.resize(2);
     for(int side=0;side<2;++side){
         auto& bone=model.bones[side];bone.kind=8;bone.side=side==0?-1:1;identity(bone.inverse);
@@ -76,6 +76,12 @@ int main() {
         auto& vertex=model.vertices[side];vertex.position[0]=side==0?-0.10f:0.10f;
         vertex.bones[0]=static_cast<std::uint16_t>(side);vertex.weights[0]=1.0f;
     }
+    float bind[16];
+    identity(bind);
+    bind[12]=0.125f;
+    const float originalX=model.vertices[0].position[0];
+    model.prepareBindSpace(bind);
+    assert(std::abs(model.vertices[0].position[0]-originalX-0.125f)<0.0001f);
     HumanModelFootTargets footTargets{};footTargets.active=true;
     footTargets.left[0]=-0.24f;footTargets.left[2]=0.08f;footTargets.leftContact=1.0f;
     footTargets.right[0]=0.25f;footTargets.right[2]=-0.06f;footTargets.rightContact=1.0f;
@@ -86,7 +92,7 @@ int main() {
 
     HumanModelData expressiveModel;
     expressiveModel.frameCount=1;expressiveModel.unitScale=1.0f;expressiveModel.minY=0.0f;
-    identity(expressiveModel.bindMatrix);identity(expressiveModel.bindMatrixInverse);identity(expressiveModel.rootParentMatrix);
+    identity(expressiveModel.rootParentMatrix);
     expressiveModel.bones.resize(4);expressiveModel.poses.resize(4);expressiveModel.vertices.resize(4);
     expressiveModel.bones[0].flags=1; // spine
     expressiveModel.bones[1].flags=2; // head
@@ -99,6 +105,8 @@ int main() {
         expressiveModel.vertices[i].position[0]=0.18f;expressiveModel.vertices[i].position[1]=0.34f;expressiveModel.vertices[i].position[2]=0.11f;
         expressiveModel.vertices[i].bones[0]=static_cast<std::uint16_t>(i);expressiveModel.vertices[i].weights[0]=1.0f;
     }
+    identity(bind);
+    expressiveModel.prepareBindSpace(bind);
     std::vector<float> neutralVertices,activeVertices;
     expressiveModel.skin(0.0f,0.0f,0,neutralVertices);
     HumanModelExpressiveness activeExpression{};
