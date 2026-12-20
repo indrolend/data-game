@@ -2993,6 +2993,7 @@ int main(int argc, char** argv) {
     auto previousPresentation = capturePresentation(host.game.state());
     int captureFrames=0;
     bool captureDemoSucceeded=false;
+    bool stillCaptureSucceeded=false;
     bool multiplayerAutoStartIssued=false;
     int multiplayerParityFrame=0;
     bool multiplayerMetricsPrinted=false;
@@ -3441,6 +3442,7 @@ int main(int argc, char** argv) {
         if(capturePath&&++captureFrames>=stillCaptureFrames){
             const bool attractRunning=!captureStart||(host.game.state().attractMode&&!host.game.state().uiPaused);
             const bool captured=attractRunning&&captureFramebuffer(capturePath,framebufferWidth,framebufferHeight);
+            stillCaptureSucceeded=captured;
             const auto& shadow=host.renderer.lastShadowObservation();
             std::printf("SHADOW_OBSERVATION requested=%s effective=%s mapped_ready=%d supported=%d source=%s source_index=%d source_position=(%.3f,%.3f,%.3f) resolution=%d strength=%.4f coverage=%.4f\n",shadowQualityName(shadow.requested),shadowQualityName(shadow.effective),shadow.mappedReady?1:0,shadow.supported?1:0,shadow.localFixture?"ceiling-fixture":(shadow.directional?"directional":"none"),shadow.sourceIndex,shadow.sourcePosition.x,shadow.sourcePosition.y,shadow.sourcePosition.z,shadow.resolution,shadow.strength,shadow.coverage);
             std::printf("CAPTURE_FRAME_%s %s\n",captured?"OK":"FAILED",capturePath);
@@ -3461,5 +3463,5 @@ int main(int argc, char** argv) {
     host.multiplayer.disconnect();
     
     glfwTerminate();
-    return captureDemo&&!captureDemoSucceeded?1:0;
+    return (captureDemo&&!captureDemoSucceeded)||(capturePath&&!stillCaptureSucceeded)?1:0;
 }

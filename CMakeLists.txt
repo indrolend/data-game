@@ -23,6 +23,21 @@ if(NOT DEFINED DB_HUMAN_VERSION)
     set(DB_HUMAN_VERSION "experimental-${DB_BUILD_DATE}")
 endif()
 if(NOT DEFINED DB_COMMIT_SHA)
+    # Track both detached HEAD and the current symbolic ref for incremental builds.
+    execute_process(COMMAND git -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --path-format=absolute --git-path HEAD
+        OUTPUT_VARIABLE DB_GIT_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND git -C "${CMAKE_CURRENT_SOURCE_DIR}" symbolic-ref -q HEAD
+        OUTPUT_VARIABLE DB_GIT_REF OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(EXISTS "${DB_GIT_HEAD}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DB_GIT_HEAD}")
+    endif()
+    if(DB_GIT_REF)
+        execute_process(COMMAND git -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --path-format=absolute --git-path "${DB_GIT_REF}"
+            OUTPUT_VARIABLE DB_GIT_REF_PATH OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(EXISTS "${DB_GIT_REF_PATH}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DB_GIT_REF_PATH}")
+        endif()
+    endif()
     execute_process(
         COMMAND git -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse HEAD
         OUTPUT_VARIABLE DB_COMMIT_SHA
@@ -656,6 +671,22 @@ if(APPLE)
 else()
     set(DB_RUNTIME_ASSET_DIR "$<TARGET_FILE_DIR:DigitalBreakdown>")
 endif()
+
+# Make packaged asset changes invalidate the executable target even if no C++ changed.
+file(GLOB_RECURSE DB_RUNTIME_ASSETS CONFIGURE_DEPENDS LIST_DIRECTORIES false
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop/audio/*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop/fonts/*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/models/*.dbmesh"
+    "${CMAKE_CURRENT_SOURCE_DIR}/models/*.dbhuman"
+    "${CMAKE_CURRENT_SOURCE_DIR}/models/*.rgb"
+    "${CMAKE_CURRENT_SOURCE_DIR}/models/*.rgba"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tv/*")
+set(DB_ASSET_STAMP "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeAssets.cpp")
+add_custom_command(OUTPUT "${DB_ASSET_STAMP}"
+    COMMAND ${CMAKE_COMMAND} -E touch "${DB_ASSET_STAMP}"
+    DEPENDS ${DB_RUNTIME_ASSETS} "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-models.cmake"
+    VERBATIM)
+target_sources(DigitalBreakdown PRIVATE "${DB_ASSET_STAMP}")
 
 add_custom_command(TARGET DigitalBreakdown POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/desktop/audio" "${DB_RUNTIME_ASSET_DIR}/audio"
