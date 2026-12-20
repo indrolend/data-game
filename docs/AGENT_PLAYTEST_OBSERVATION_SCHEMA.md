@@ -23,6 +23,11 @@ authoritative world-space values; selection is recomputed at each observation.
 - `frame` is the game's frame identity.
 - `scenario=interactive` identifies the general command-driven playtest.
 - `build_commit` is the commit embedded into the executable at configure time.
+- `state_digest` is the authoritative native state digest at the observation.
+  It is independent of prepared material maps.
+- `render_ms` includes drawing and GPU completion; `capture_ms` measures
+  framebuffer readback and the initial frame write. Both are zero for state-only
+  observations. These are observation timings, not simulation or frame-budget measurements.
 - `frame_file` is the tick-suffixed framebuffer capture produced by this
   observation. The path supplied to `--agent-frame` remains a latest-frame
   compatibility alias.

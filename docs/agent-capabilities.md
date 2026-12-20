@@ -10,6 +10,7 @@ The C++ simulation remains authoritative; Godot presents and observes it.
 | Authentic soul capture | data-game | `godot/tests/fixtures/agent_authentic_soul_capture.commands` with `--authentic-playthrough` | Exact assertion for one stored soul; debug commands are rejected |
 | Authoritative state identity | data-game | `ParentGameNode.authoritative_state_digest()` | Stable digest changes with gameplay state and ignores presentation-only state |
 | Deterministic reference loop | data-game | `data_engine_reference` | Renderer-free command/observation example |
+| Prepared material tuning | data-game | `tools/prepare-native-materials.py --describe`; development `--material-preview-dir` | Native map selection, state digest, framebuffer and timings |
 | Build, test, and evidence orchestration | data-game-tools | `Invoke-DataGame.ps1` | External artifact directories and revision-linked evidence bundles |
 
 ## Regression workflow

@@ -668,7 +668,10 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
         const std::size_t baseBytes=size*size*channels;
         const std::size_t mipBytes=(size*size*4u-1u)/3u*channels;
         const bool mipmapped=pixels.size()==mipBytes;
-        if(pixels.size()!=baseBytes&&!mipmapped)return false;
+        if(pixels.size()!=baseBytes&&!mipmapped){
+            std::fprintf(stderr,"MATERIAL_MAP_ERROR path=%s bytes=%zu\n",path.string().c_str(),pixels.size());
+            return false;
+        }
         glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,mipmapped?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);

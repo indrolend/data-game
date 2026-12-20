@@ -180,6 +180,10 @@ def main():
     args = parser.parse_args()
     if args.describe:
         print(json.dumps({name: {"file": asset_name(name),
+                                 "source_inputs": ([SURFACES[name][0], f"photo-{name}-orm.rgb"]
+                                                   if name in SURFACES else
+                                                   ["photo-stone-runtime.rgb"] if name == "plaster" else []),
+                                 "resolution": SIZE, "mip_levels": 10,
                                  "parameters": {key: dict(zip(("default", "min", "max"), value))
                                                 for key, value in spec.items()}}
                           for name, spec in catalog.items()}, indent=2))
