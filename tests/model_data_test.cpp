@@ -73,6 +73,14 @@ int main(){
     require(phone.load(DB_PHONE_MODEL_PATH),"phone model failed to load");
     require(phone.vertices.size()==11820u*3u,"phone geometry count changed");
     require(phone.normals.size()==phone.vertices.size(),"phone normal count mismatch");
+    require(phone.batches.size()==7,"phone authored material batch count");
+    const float metal[]={.08f,.78f,.78f,.05f,.82f,.10f,.10f};
+    const float rough[]={.24f,.20f,.20f,.18f,.20f,.09f,.12f};
+    for(std::size_t i=0;i<phone.batches.size();++i){
+        const auto& batch=phone.batches[i];
+        require(batch.authoredMaterial&&near(batch.metallic,metal[i])&&near(batch.roughness,rough[i]),"phone authored metal/roughness");
+    }
+    require(near(phone.batches[3].emission[1],.02475f),"phone display emission");
     int valid=0,rejected=0;
     for(std::size_t i=0;i+2<phone.normals.size();i+=3){
         const float x=phone.normals[i];
