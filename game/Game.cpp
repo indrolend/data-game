@@ -1040,7 +1040,8 @@ void Game::updateParticles(float dt) {
         const bool residue=particle.material==ParticleMaterial::SignalResidue;
         particle.vel.y-=(reclaimed?10.5f:8.0f)*dt;
         particle.pos+=particle.vel*dt;
-        if(reclaimed||residue){
+        const bool flesh=particle.material==ParticleMaterial::Flesh;
+        if(reclaimed||residue||flesh){
             const WorldSupportSample support=getWorldSupport(
                 particle.pos.x,particle.pos.z,std::max(0.015f,particle.size*0.35f));
             const float settledHeight=support.height+0.025f;

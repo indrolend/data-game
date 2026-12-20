@@ -1,3 +1,4 @@
+#include <optional>
 #include "../game/RoomEnvironment.hpp"
 #pragma once
 
@@ -22,6 +23,11 @@ public:
     static void drawBox(const Vec3& position, const Vec3& scale, const Quat& orientation, float r, float g, float b, float a=1.0f);
     bool setAssetRoot(const std::filesystem::path& root);
     void resize(int width, int height);
+    void setTitlePointer(float x,float y,bool active) {
+        titlePointerX_=x;
+        titlePointerY_=y;
+        titlePointerActive_=active;
+    }
     void setHudVisible(bool visible);
     void setAtmosphereProfile(render_contract::AtmosphereProfile profile);
     void setLightingControl(const render_contract::RuntimeLightingControl& control);
@@ -37,6 +43,28 @@ public:
     const lighting_evidence::RendererLightingObservation& lastLightingObservation() const { return lightingObservation_; }
 
 private:
+    struct PhonePoseSample {
+        std::array<int, 2> room;
+        int frame;
+        std::int64_t bucket;
+        unsigned short meleeSequence;
+        Vec3 offset;
+        Quat tilt;
+        Vec3 bodyScale;
+        Vec3 screenScale;
+        float screenOffset;
+    };
+    void preparePhonePose(const GameState& state, bool bypass) const;
+    int phonePoseHz_ = 15;
+    bool paperPhone_ = true;
+    mutable bool lastPhoneGrounded_ = false;
+    mutable float paperLandingTime_ = -1.0f;
+    mutable std::optional<PhonePoseSample> phonePoseSample_;
+    mutable Vec3 lastPhonePosition_;
+    mutable PhoneTransformState framePhone_;
+    mutable Vec3 framePhoneBodyScale_;
+    mutable Vec3 framePhoneScreenScale_;
+
     static void drawFacetedRock(const room_environment::EnvironmentPropSpec& prop, int roomSeed, int roomIndex, int propIndex, float zOffset, const VisualColor& color, unsigned int texture=0, float textureWorldScale=1.0f);
     static void drawSlopeWedge(const SlopeSupport& slope, float zOffset, const VisualColor& color);
     static void drawTaperedSegment(const Vec3& start,const Vec3& end,float startRadius,float endRadius,const VisualColor& color,int sides=8);
@@ -61,6 +89,20 @@ private:
     HumanModelData humanModel_;
     mutable std::array<std::vector<float>, TARGET_COUNT> humanVerticesBySlot_;
     mutable std::array<bool, TARGET_COUNT> humanVerticesReady_{};
+    struct EnemyPoseSample {
+        std::uint64_t soulId = 0;
+        std::int64_t bucket = -1;
+        float animationTime = 0.0f;
+        float attackTimer = 0.0f;
+        float hitFlash = 0.0f;
+        int attackVariant = 0;
+    };
+    mutable std::array<EnemyPoseSample, TARGET_COUNT> enemyPoseSamples_{};
+    mutable std::int64_t enemyPoseBucket_ = 0;
+    mutable int enemyPoseLastFrame_ = -1;
+    mutable std::array<int, 2> enemyPoseRoom_{};
+    int enemyPoseHz_ = 12;
+
     mutable unsigned int datamoshTexture_ = 0;
     mutable unsigned int tvScreenTexture_ = 0;
     mutable unsigned int phoneDisplayTexture_ = 0;
@@ -78,8 +120,13 @@ private:
     mutable bool phoneDisplayCacheValid_ = false;
     mutable bool phoneDisplayTextureAllocated_ = false;
     mutable bool datamoshFrameReady_ = false;
+    mutable float datamoshProjection_[16]{};
+    mutable float datamoshView_[16]{};
+
     mutable int datamoshWidth_ = 0;
     mutable int datamoshHeight_ = 0;
+    float titlePointerX_=0.0f,titlePointerY_=0.0f;
+    bool titlePointerActive_=false;
     bool hudVisible_ = true;
     render_contract::RuntimeLightingControl lightingControl_{};
     render_contract::RuntimeShadowControl shadowControl_{};

@@ -2,7 +2,6 @@
 #include "DesktopRenderer.hpp"
 #include "DeveloperPhoneMenu.hpp"
 #include "HumanVisual.hpp"
-#include "BitmapFont.hpp"
 #include "RoomEnvironment.hpp"
 #include "RoomLighting.hpp"
 #include "PhoneDisplayLayout.hpp"
@@ -88,6 +87,299 @@ template<typename T>T loadGlProc(const char* core,const char* extension=nullptr)
     auto address=glfwGetProcAddress(core);if(!address&&extension)address=glfwGetProcAddress(extension);return reinterpret_cast<T>(address);
 }
 
+
+struct ExperimentalPbr {
+    GLuint program=0;
+    GLuint tile=0,metal=0;
+    GLuint tileNormal=0,tileOrm=0;
+    GLuint metalNormal=0,metalOrm=0;
+    struct Material {
+        GLuint albedo=0,normal=0,orm=0;
+    };
+    Material additional[4];
+
+    GLint enabledLights=-1;
+    bool attempted=false;
+};
+ExperimentalPbr pbr;
+
+const char* pbrVertex=R"GLSL(
+#version 120
+varying vec3 positionEye;
+varying vec3 normalEye;
+varying vec2 uv;
+varying vec4 tint;
+
+void main(){
+    positionEye=(gl_ModelViewMatrix*gl_Vertex).xyz;
+    normalEye=normalize(gl_NormalMatrix*gl_Normal);
+    uv=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;
+    tint=gl_Color;
+    gl_Position=ftransform();
+}
+)GLSL";
+
+const char* pbrFragment=R"GLSL(
+#version 120
+uniform sampler2D albedoMap;
+uniform sampler2D normalMap;
+uniform sampler2D ormMap;
+uniform int lights[8];
+uniform int fogEnabled;
+uniform int fogMode;
+
+varying vec3 positionEye;
+varying vec3 normalEye;
+varying vec2 uv;
+varying vec4 tint;
+
+const float PI=3.14159265;
+
+vec3 surfaceNormal(){
+    vec3 n=normalize(normalEye);
+    vec3 px=dFdx(positionEye);
+    vec3 py=dFdy(positionEye);
+    vec2 tx=dFdx(uv);
+    vec2 ty=dFdy(uv);
+
+    float det=tx.x*ty.y-tx.y*ty.x;
+    if(abs(det)<0.00000001)return n;
+
+    vec3 t=(px*ty.y-py*tx.y)/det;
+    vec3 b=(py*tx.x-px*ty.x)/det;
+    t=normalize(t-n*dot(n,t));
+    b=normalize(b-n*dot(n,b)-t*dot(t,b));
+
+    vec3 sampled=texture2D(normalMap,uv).xyz*2.0-1.0;
+    return normalize(mat3(t,b,n)*sampled);
+}
+
+float distributionGGX(float nh,float roughness){
+    float a=roughness*roughness;
+    float a2=a*a;
+    float d=nh*nh*(a2-1.0)+1.0;
+    return a2/max(PI*d*d,0.00001);
+}
+
+float geometrySchlick(float nv,float roughness){
+    float r=roughness+1.0;
+    float k=r*r/8.0;
+    return nv/max(nv*(1.0-k)+k,0.00001);
+}
+
+vec3 fresnel(float hv,vec3 f0){
+    return f0+(1.0-f0)*pow(1.0-hv,5.0);
+}
+
+void main(){
+    vec3 base=pow(
+        max(texture2D(albedoMap,uv).rgb*tint.rgb,vec3(0.0)),
+        vec3(2.2)
+    );
+
+    vec3 orm=texture2D(ormMap,uv).rgb;
+    float ao=orm.r;
+    float roughness=clamp(orm.g,0.06,1.0);
+    float metallic=orm.b;
+
+    vec3 n=surfaceNormal();
+    vec3 v=normalize(-positionEye);
+    float nv=max(dot(n,v),0.0001);
+    vec3 f0=mix(vec3(0.04),base,metallic);
+
+    vec3 result=base*(1.0-metallic)*ao*
+        gl_LightModel.ambient.rgb;
+
+    for(int i=0;i<8;++i){
+        if(lights[i]==0)continue;
+
+        vec4 lp=gl_LightSource[i].position;
+        vec3 delta=lp.xyz-positionEye*lp.w;
+        float distanceToLight=length(delta);
+        vec3 l=normalize(delta);
+        vec3 h=normalize(v+l);
+
+        float nl=max(dot(n,l),0.0);
+        float nh=max(dot(n,h),0.0);
+        float hv=max(dot(h,v),0.0);
+
+        float attenuation=1.0;
+        if(lp.w!=0.0){
+            attenuation=1.0/max(
+                gl_LightSource[i].constantAttenuation+
+                gl_LightSource[i].linearAttenuation*
+                    distanceToLight+
+                gl_LightSource[i].quadraticAttenuation*
+                    distanceToLight*distanceToLight,
+                0.001
+            );
+        }
+
+        vec3 f=fresnel(hv,f0);
+        float d=distributionGGX(nh,roughness);
+        float g=geometrySchlick(nv,roughness)*
+                geometrySchlick(nl,roughness);
+
+        vec3 specular=d*g*f/max(4.0*nv*nl,0.001);
+        vec3 diffuse=(1.0-f)*(1.0-metallic)*base/PI;
+
+        result+=(diffuse+specular)*
+            gl_LightSource[i].diffuse.rgb*
+            nl*attenuation;
+    }
+
+    result+=gl_FrontMaterial.emission.rgb;
+    result=pow(max(result,vec3(0.0)),vec3(1.0/2.2));
+
+
+if(fogEnabled!=0){
+        float z=abs(positionEye.z);
+        float d=gl_Fog.density*z;
+        float fog=fogMode==2048?exp(-d):
+            (fogMode==2049?exp(-d*d):
+            (gl_Fog.end-z)*gl_Fog.scale);
+        result=mix(gl_Fog.color.rgb,result,clamp(fog,0.0,1.0));
+    }
+
+    gl_FragColor=vec4(result,tint.a);
+}
+)GLSL";
+
+#ifdef __APPLE__
+GLuint compilePbrStage(GLenum type,const char* source){
+    GLuint shader=glCreateShader(type);
+    glShaderSource(shader,1,&source,nullptr);
+    glCompileShader(shader);
+
+    GLint ok=0;
+    glGetShaderiv(shader,GL_COMPILE_STATUS,&ok);
+    if(!ok){
+        char log[4096]={};
+        glGetShaderInfoLog(shader,sizeof(log),nullptr,log);
+        std::fprintf(stderr,"PBR shader error: %s\n",log);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+bool initializePbr(){
+    if(pbr.attempted)return pbr.program!=0;
+    pbr.attempted=true;
+
+    GLint units=0;
+    glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS,&units);
+    if(units<3){
+        std::fprintf(stderr,"PBR requires three texture units\n");
+        return false;
+    }
+
+    GLuint vs=compilePbrStage(GL_VERTEX_SHADER,pbrVertex);
+    GLuint fs=compilePbrStage(GL_FRAGMENT_SHADER,pbrFragment);
+    if(!vs||!fs){
+        if(vs)glDeleteShader(vs);
+        if(fs)glDeleteShader(fs);
+        return false;
+    }
+
+    GLuint program=glCreateProgram();
+    glAttachShader(program,vs);
+    glAttachShader(program,fs);
+    glLinkProgram(program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+
+    GLint ok=0;
+    glGetProgramiv(program,GL_LINK_STATUS,&ok);
+    if(!ok){
+        char log[4096]={};
+        glGetProgramInfoLog(program,sizeof(log),nullptr,log);
+        std::fprintf(stderr,"PBR link error: %s\n",log);
+        glDeleteProgram(program);
+        return false;
+    }
+
+    pbr.program=program;
+    pbr.enabledLights=glGetUniformLocation(program,"lights[0]");
+
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program,"albedoMap"),0);
+    glUniform1i(glGetUniformLocation(program,"normalMap"),1);
+    glUniform1i(glGetUniformLocation(program,"ormMap"),2);
+    glUseProgram(0);
+
+    std::printf("PBR_READY GLSL=%s texture_units=%d\n",
+        reinterpret_cast<const char*>(
+            glGetString(GL_SHADING_LANGUAGE_VERSION)),units);
+    return true;
+}
+
+bool beginPbr(GLuint texture){
+    if(!std::getenv("DB_PBR"))return false;
+    if(!glIsEnabled(GL_LIGHTING))return false;
+
+    GLuint normal=0,orm=0;
+    if(texture==pbr.tile){
+        normal=pbr.tileNormal;orm=pbr.tileOrm;
+    }else if(texture==pbr.metal){
+        normal=pbr.metalNormal;orm=pbr.metalOrm;
+    }
+
+    for(const auto& material:pbr.additional){
+        if(texture==material.albedo){
+            normal=material.normal;
+            orm=material.orm;
+            break;
+        }
+    }
+    if(!normal||!orm)return false;
+
+    // Do not replace projective shadow or inherited-image passes.
+    glActiveTexture(GL_TEXTURE1);
+    const bool occupied=glIsEnabled(GL_TEXTURE_2D);
+    glActiveTexture(GL_TEXTURE0);
+    if(occupied)return false;
+
+    if(!initializePbr())return false;
+
+    glPushAttrib(GL_TEXTURE_BIT|GL_ENABLE_BIT);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D,normal);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D,orm);
+    glActiveTexture(GL_TEXTURE0);
+
+    glUseProgram(pbr.program);
+
+    GLint lights[8]={};
+    for(int i=0;i<8;++i)
+        lights[i]=glIsEnabled(GL_LIGHT0+i)?1:0;
+
+    glUniform1iv(pbr.enabledLights,8,lights);
+    GLint fogMode=GL_EXP;
+    glGetIntegerv(GL_FOG_MODE,&fogMode);
+    glUniform1i(
+        glGetUniformLocation(pbr.program,"fogMode"),
+        fogMode);
+
+    glUniform1i(
+        glGetUniformLocation(pbr.program,"fogEnabled"),
+        glIsEnabled(GL_FOG)?1:0);
+
+    return true;
+}
+
+void endPbr(bool active){
+    if(!active)return;
+    glUseProgram(0);
+    glPopAttrib();
+    glActiveTexture(GL_TEXTURE0);
+}
+#else
+bool beginPbr(GLuint){return false;}
+void endPbr(bool){}
+#endif
+
 void multiplyMatrix(const float* a,const float* b,float* out){
     for(int column=0;column<4;++column)for(int row=0;row<4;++row){float value=0;for(int k=0;k<4;++k)value+=a[k*4+row]*b[column*4+k];out[column*4+row]=value;}
 }
@@ -129,6 +421,41 @@ struct MenuFontAtlas {
 
 MenuFontAtlas menuRegularFont;
 MenuFontAtlas menuSemiboldFont;
+MenuFontAtlas menuVariantFonts[6];
+constexpr const char* menuVariantFiles[]={
+    "SourceSans3-500.ttf",
+    "SourceSans3-700.ttf",
+    "SourceSans3-800.ttf",
+    "SourceSans3-400It.ttf",
+    "SourceSans3-500It.ttf",
+    "SourceSans3-600It.ttf"
+};
+
+std::uint64_t menuTypographyEpoch(){
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count()/80;
+}
+
+std::uint32_t typographyMix(std::uint32_t x){
+    x^=x>>16;x*=0x7feb352du;
+    x^=x>>15;x*=0x846ca68bu;
+    return x^(x>>16);
+}
+
+const MenuFontAtlas& fluctuatingMenuFont(
+    std::uint32_t seed,std::uint64_t epoch,unsigned probability){
+    for(unsigned back=0;back<128;++back){
+        const auto h=typographyMix(
+            seed^static_cast<std::uint32_t>(epoch-back)*0x9e3779b9u);
+        if(h%100u<probability){
+            const unsigned variant=(h>>16)&7u;
+            if(variant==0)return menuRegularFont;
+            if(variant==1)return menuSemiboldFont;
+            return menuVariantFonts[variant-2];
+        }
+    }
+    return menuSemiboldFont;
+}
 
 void hashPhoneDisplayValue(std::uint64_t& hash, std::uint64_t value) {
     hash ^= value;
@@ -324,6 +651,54 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     const bool metalPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-metal-runtime.rgb",metalTexture_);
     const bool sandPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-sand.rgb",sandTexture_);
     const bool sterileTileLoaded=loadPhotoMaterial(materialRoot/"photo-sterile-tile.rgb",sterileTileTexture_);
+
+    if(std::getenv("DB_PBR")){
+        pbr.tile=sterileTileTexture_;
+        pbr.metal=metalTexture_;
+
+        const GLuint textures[]={
+            fieldGrassTexture_,barkTexture_,
+            stoneTexture_,sandTexture_
+        };
+
+        const char* names[]={
+            "photo-grass","photo-bark",
+            "photo-stone","photo-sand"
+        };
+
+        for(int i=0;i<4;++i){
+            auto& material=pbr.additional[i];
+            material.albedo=textures[i];
+            const std::string name=names[i];
+
+            const bool normalLoaded=loadPhotoMaterial(
+                materialRoot/(name+"-normal.rgb"),
+                material.normal);
+
+            const bool ormLoaded=loadPhotoMaterial(
+                materialRoot/(name+"-orm.rgb"),
+                material.orm);
+
+            std::printf("PBR_MATERIAL %s ready=%d\n",
+                names[i],normalLoaded&&ormLoaded);
+        }
+
+
+        const bool a=loadPhotoMaterial(
+            materialRoot/"photo-sterile-tile-normal.rgb",
+            pbr.tileNormal);
+        const bool b=loadPhotoMaterial(
+            materialRoot/"photo-sterile-tile-orm.rgb",
+            pbr.tileOrm);
+        const bool c=loadPhotoMaterial(
+            materialRoot/"photo-metal-normal.rgb",
+            pbr.metalNormal);
+        const bool d=loadPhotoMaterial(
+            materialRoot/"photo-metal-orm.rgb",
+            pbr.metalOrm);
+
+        std::printf("PBR_ASSETS tile=%d metal=%d\n",a&&b,c&&d);
+    }
     StaticModelData phone;
     StaticModelData commonTree,twistedTree,deadTree,pineTree,cityWindowBay,cityWindowBaySmall,cityDoorBay,cityDoorWindowBay,cityCornice;
     StaticModelData cityWallWindowBay,cityWallDoorBay,cityWallCorner,cityCrown;
@@ -351,6 +726,12 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     require(humanLoaded,"human.dbhuman");
     require(menuRegularLoaded,"../fonts/SourceSans3-Regular.ttf");
     require(menuSemiboldLoaded,"../fonts/SourceSans3-Semibold.ttf");
+    for(int i=0;i<6;++i){
+        const std::string relative=std::string("../fonts/")+menuVariantFiles[i];
+        require(menuVariantFonts[i].load(fontRoot/menuVariantFiles[i]),
+                relative.c_str());
+    }
+
     require(birdSpriteLoaded && birdSpriteTexture_,"visual-humor-v-birds.rgba");
     require(foliageLoaded && foliageTexture_,"materials/cc0-fir-foliage.rgba");
     require(grassPhotoLoaded && fieldGrassTexture_,"materials/photo-grass.rgb");
@@ -411,6 +792,7 @@ void DesktopRenderer::drawTexturedBox(unsigned int texture,const Vec3& p,const V
     glPushMatrix();glTranslatef(p.x,p.y,p.z);glRotatef(yaw*180.0f/PI,0,1,0);glRotatef(pitch*180.0f/PI,1,0,0);glRotatef(roll*180.0f/PI,0,0,1);glScalef(s.x,s.y,s.z);
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,texture);
     glMatrixMode(GL_TEXTURE);glPushMatrix();glLoadIdentity();glTranslatef(texturePhase,std::fmod(texturePhase*1.618f,1.0f),0.0f);glMatrixMode(GL_MODELVIEW);
+    const bool pbrActive=beginPbr(texture);
     gradedColor(tint.r,tint.g,tint.b);glBegin(GL_QUADS);
     const auto face=[](float nx,float ny,float nz,float ua,float va,float ub,float vb,float uc,float vc,float ud,float vd,
         float ax,float ay,float az,float bx,float by,float bz,float cx,float cy,float cz,float dx,float dy,float dz){
@@ -422,7 +804,7 @@ void DesktopRenderer::drawTexturedBox(unsigned int texture,const Vec3& p,const V
     face(-1,0,0,uZ,0,0,0,0,uY,uZ,uY, -.5f,-.5f,-.5f,-.5f,-.5f,.5f,-.5f,.5f,.5f,-.5f,.5f,-.5f);
     face(0,1,0, 0,0,uX,0,uX,uZ,0,uZ, -.5f,.5f,.5f,.5f,.5f,.5f,.5f,.5f,-.5f,-.5f,.5f,-.5f);
     face(0,-1,0,0,uZ,uX,uZ,uX,0,0,0, -.5f,-.5f,-.5f,.5f,-.5f,-.5f,.5f,-.5f,.5f,-.5f,-.5f,.5f);
-    glEnd();glMatrixMode(GL_TEXTURE);glPopMatrix();glMatrixMode(GL_MODELVIEW);glDisable(GL_TEXTURE_2D);glPopMatrix();
+    glEnd();endPbr(pbrActive);glMatrixMode(GL_TEXTURE);glPopMatrix();glMatrixMode(GL_MODELVIEW);glDisable(GL_TEXTURE_2D);glPopMatrix();
 }
 
 void fxRibbon(const Vec3& p,const Quat& q,const Vec3& scale,float start,float sweep,int segments,float inner,float outer,float r,float g,float b,float a){
@@ -539,39 +921,94 @@ void cpuText(CpuCanvas& canvas, const std::string& text, float x, float baseline
 
 float cpuStencilTextWidth(const std::string& text, float px) {
     if (text.empty()) return 0.0f;
-    return cpuTextWidth(text, px, true) * phone_stencil::HorizontalScale +
-        static_cast<float>(text.size() - 1) * px * phone_stencil::TrackingEm;
+    return cpuTextWidth(text, px, true) * 1.0f +
+        static_cast<float>(text.size() - 1) * px * 0.0f;
 }
 
 void cpuStencilText(CpuCanvas& canvas,const std::string& text,float x,float baseline,float px,
-                    float r,float g,float b,float a,float age,bool centered=false) {
+                    float r,float g,float b,float a,float age,bool centered=false,bool fluctuate=false,bool rainbow=false,float pressAge=-1.0f) {
     const MenuFontAtlas& font=cpuMenuFont(true);if(!font.cpuReady||text.empty())return;
     float pen=centered?x-cpuStencilTextWidth(text,px)*0.5f:x;
     const float scale=stbtt_ScaleForPixelHeight(&font.info,px);
     std::uint32_t seed=phone_stencil::textSeed(text);const bool leftToRight=(seed&1u)==0u;int previous=0;
+    const auto epoch=menuTypographyEpoch();
+    const double seconds=std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    constexpr VisualColor rainbowColors[]={
+        {1.0f,0.15f,0.15f},{1.0f,0.55f,0.10f},
+        {1.0f,1.0f,0.15f},{0.20f,1.0f,0.35f},
+        {0.20f,0.65f,1.0f},{0.45f,0.30f,1.0f},
+        {0.85f,0.30f,1.0f}
+    };
     for(std::size_t i=0;i<text.size();++i){
         const unsigned char c=static_cast<unsigned char>(text[i]);seed=phone_stencil::glyphSeed(seed,c,i);
-        if(previous)pen+=static_cast<float>(stbtt_GetCodepointKernAdvance(&font.info,previous,c))*scale*phone_stencil::HorizontalScale;
+        if(previous)pen+=static_cast<float>(stbtt_GetCodepointKernAdvance(&font.info,previous,c))*scale*1.0f;
         int advance=0,bearing=0;stbtt_GetCodepointHMetrics(&font.info,c,&advance,&bearing);
         const float reveal=phone_stencil::glyphReveal(age,i,text.size(),leftToRight);
         const float travel=(leftToRight?-1.0f:1.0f)*(1.0f-reveal)*px*0.055f;
         const float jitterX=(static_cast<float>((seed>>4)&7u)-3.5f)*0.12f,jitterY=(static_cast<float>((seed>>9)&7u)-3.5f)*0.11f;
+
+        const MenuFontAtlas& glyphFont=fluctuate
+            ? fluctuatingMenuFont(seed,epoch,40)
+            : rainbow ? fluctuatingMenuFont(seed,epoch/5,15) : font;
+        float motionX=0.0f,motionY=0.0f;
+        if(fluctuate||rainbow){
+            const double delay=2.0*double(seed&65535u)/65535.0;
+            const double period=fluctuate?0.5:2.5;
+            const double wavePeriod=fluctuate?1.0:3.0;
+            const double t=std::fmod(seconds+delay,period)/period*4.0;
+            const int segment=static_cast<int>(t);
+            float u=static_cast<float>(t-segment);
+            u=u*u*(3.0f-2.0f*u);
+            constexpr float xs[]={0.0f,0.4f,-0.4f,0.3f,0.0f};
+            constexpr float ys[]={0.0f,-0.4f,0.4f,0.3f,0.0f};
+            const float unit=px/16.0f;
+            motionX=(xs[segment]+(xs[segment+1]-xs[segment])*u)*unit;
+            motionY=(ys[segment]+(ys[segment+1]-ys[segment])*u)*unit;
+            const double phase=(seconds-double(i)*0.08)/wavePeriod;
+            motionY-=1.5f*unit*0.5f*
+                (1.0f-static_cast<float>(std::cos(phase*6.28318530718)));
+        }
+        float expansion=1.0f;
+        const bool pressed=pressAge>=0.0f;
+        if(pressed){
+            const float t=clampf(pressAge/0.6f,0.0f,1.0f);
+            const float segment=t<0.5f?t*2.0f:(t-0.5f)*2.0f;
+            const float u=segment*segment*(3.0f-2.0f*segment);
+            expansion=t<0.5f?1.0f+0.8f*u:1.8f-0.5f*u;
+            const float burst=t<0.5f?u:1.0f-u;
+            const float angle=6.2831853f*static_cast<float>(i)/
+                static_cast<float>(text.size())+
+                (static_cast<float>(seed&255u)/255.0f-0.5f)*0.5f;
+            const float distance=(8.0f+12.0f*
+                static_cast<float>((seed>>8)&255u)/255.0f)*px/16.0f;
+            motionX=std::cos(angle)*distance*burst*expansion;
+            motionY=std::sin(angle)*distance*burst*expansion;
+        }
+        const float glyphScale=stbtt_ScaleForPixelHeight(&glyphFont.info,px)*expansion;
+        constexpr VisualColor pressColors[]={
+            {1,0,0},{1,0.498f,0},{1,1,0},{0,1,0},
+            {0,0,1},{0.294f,0,0.51f},{0.58f,0,0.827f}
+        };
+        const auto palette=pressed?pressColors[i%7]:rainbowColors[(i+epoch/5)%7];
+        const float gr=(rainbow||pressed)?palette.r:r;
+        const float gg=(rainbow||pressed)?palette.g:g;
+        const float gb=(rainbow||pressed)?palette.b:b;
         if(c!=' '){
-            int bw=0,bh=0,xoff=0,yoff=0;unsigned char* bitmap=stbtt_GetCodepointBitmap(&font.info,scale,scale,c,&bw,&bh,&xoff,&yoff);
-            const int compressedW=std::max(1,static_cast<int>(std::ceil(static_cast<float>(bw)*phone_stencil::HorizontalScale)));
+            int bw=0,bh=0,xoff=0,yoff=0;unsigned char* bitmap=stbtt_GetCodepointBitmap(&glyphFont.info,glyphScale,glyphScale,c,&bw,&bh,&xoff,&yoff);
+            const int compressedW=std::max(1,static_cast<int>(std::ceil(static_cast<float>(bw)*1.0f)));
             const bool bridge=compressedW>=8&&c!='I'&&c!='i'&&c!='l'&&c!='1';const int bridgeX=static_cast<int>(std::round((0.30f+static_cast<float>((seed>>13)&3u)*0.13f)*static_cast<float>(compressedW-1)));
             if(bitmap&&bw>0&&bh>0)for(int yy=0;yy<bh;++yy)for(int dx=0;dx<compressedW;++dx){
                 const float yn=bh>1?static_cast<float>(yy)/static_cast<float>(bh-1):0.0f;if(bridge&&reveal<0.96f&&std::abs(dx-bridgeX)<=(px>=42.0f?1:0)&&yn>0.20f&&yn<0.80f)continue;
-                const int sx=std::min(bw-1,static_cast<int>(static_cast<float>(dx)/phone_stencil::HorizontalScale));unsigned char ink=0;
-                for(int sy=std::max(0,yy-1);sy<=std::min(bh-1,yy+1);++sy)for(int nx=std::max(0,sx-1);nx<=std::min(bw-1,sx+1);++nx)ink=std::max(ink,bitmap[sy*bw+nx]);
+                const int sx=std::min(bw-1,static_cast<int>(static_cast<float>(dx)/1.0f));unsigned char ink=bitmap[yy*bw+sx];
                 const float alpha=static_cast<float>(ink)/255.0f*a*reveal;if(alpha<=0.01f)continue;
-                const int ox=static_cast<int>(std::floor(pen+static_cast<float>(xoff)*phone_stencil::HorizontalScale+static_cast<float>(dx)+jitterX+travel)),oy=static_cast<int>(std::floor(baseline+static_cast<float>(yoff+yy)+jitterY));if(ox<0||ox>=canvas.w||oy<0||oy>=canvas.h)continue;
-                const int at=(oy*canvas.w+ox)*4;canvas.pixels[at]=static_cast<unsigned char>(canvas.pixels[at]*(1-alpha)+r*255*alpha);canvas.pixels[at+1]=static_cast<unsigned char>(canvas.pixels[at+1]*(1-alpha)+g*255*alpha);canvas.pixels[at+2]=static_cast<unsigned char>(canvas.pixels[at+2]*(1-alpha)+b*255*alpha);canvas.pixels[at+3]=255;
+                const int ox=static_cast<int>(std::floor(pen+motionX-(expansion-1.0f)*advance*scale*0.5f+static_cast<float>(xoff)*1.0f+static_cast<float>(dx)+jitterX*(1.0f-reveal)+travel)),oy=static_cast<int>(std::floor(baseline+motionY+(expansion-1.0f)*px*0.35f+static_cast<float>(yoff+yy)+jitterY*(1.0f-reveal)));if(ox<0||ox>=canvas.w||oy<0||oy>=canvas.h)continue;
+                const int at=(oy*canvas.w+ox)*4;canvas.pixels[at]=static_cast<unsigned char>(canvas.pixels[at]*(1-alpha)+gr*255*alpha);canvas.pixels[at+1]=static_cast<unsigned char>(canvas.pixels[at+1]*(1-alpha)+gg*255*alpha);canvas.pixels[at+2]=static_cast<unsigned char>(canvas.pixels[at+2]*(1-alpha)+gb*255*alpha);canvas.pixels[at+3]=255;
             }
             stbtt_FreeBitmap(bitmap,nullptr);
             if((seed&3u)!=0u&&reveal>0.0f&&reveal<1.0f){const float fleck=std::max(1.0f,px*0.025f);cpuRect(canvas,pen+jitterX+travel*1.7f,baseline-px*0.45f,fleck,fleck,r,g,b,a*0.28f);}
         }
-        pen+=static_cast<float>(advance)*scale*phone_stencil::HorizontalScale+px*phone_stencil::TrackingEm;previous=c;
+        pen+=static_cast<float>(advance)*scale*1.0f+px*0.0f;previous=c;
     }
 }
 
@@ -586,7 +1023,7 @@ void cpuLetterSplatter(CpuCanvas& canvas,const std::string& text,float x,float b
     const float direction=gesture==2?-1.0f:(gesture==3?1.0f:0.0f);
     for(std::size_t i=0;i<text.size();++i){
         const unsigned char c=static_cast<unsigned char>(text[i]);seed=phone_stencil::glyphSeed(seed,c,i);
-        if(previous)pen+=static_cast<float>(stbtt_GetCodepointKernAdvance(&font.info,previous,c))*scale*phone_stencil::HorizontalScale;
+        if(previous)pen+=static_cast<float>(stbtt_GetCodepointKernAdvance(&font.info,previous,c))*scale*1.0f;
         int advance=0,bearing=0;stbtt_GetCodepointHMetrics(&font.info,c,&advance,&bearing);
         if(c!=' '){
             const std::string glyph(1,static_cast<char>(c));
@@ -598,15 +1035,150 @@ void cpuLetterSplatter(CpuCanvas& canvas,const std::string& text,float x,float b
             const float drop=std::max(1.0f,px*(0.025f+static_cast<float>((seed>>18)&3u)*0.008f));
             cpuRect(canvas,pen+randomX+thrust*1.35f,baseline-px*(0.30f+static_cast<float>((seed>>21)&7u)*0.045f),drop,drop,color.r,color.g,color.b,opacity*0.55f);
         }
-        pen+=static_cast<float>(advance)*scale*phone_stencil::HorizontalScale+px*phone_stencil::TrackingEm;previous=c;
+        pen+=static_cast<float>(advance)*scale*1.0f+px*0.0f;previous=c;
     }
 }
 
-void drawPaletteMenuTitle(const std::string& text, float centerX, float centerY, float px, float time, float opacity = 1.0f) {
+static void sourceSansText(const std::string& value,float x,float y,float scale,
+    float r=1.0f,float g=1.0f,float b=1.0f,float a=0.94f){
+        const auto& font=cpuMenuFont(true);
+        if(!font.cpuReady || value.empty()) return;
+
+        // Preserve existing layout bounds while replacing bitmap typography.
+        constexpr float rasterHeight=32.0f;
+        struct Glyph {
+            int w=0,h=0,x=0,y=0,advance=0;
+            std::vector<unsigned char> pixels;
+        };
+        static std::array<Glyph,256> glyphs;
+        static std::array<bool,256> ready{};
+        const float fs=stbtt_ScaleForPixelHeight(&font.info,rasterHeight);
+        const float px=scale*11.0f;
+        const float sy=px/rasterHeight;
+
+        const float sx=sy;
+
+        glBegin(GL_QUADS);
+        float pen=x;
+        int previous=0;
+        for(unsigned char c:value){
+            auto& glyph=glyphs[c];
+            if(!ready[c]){
+                int bearing=0;
+                stbtt_GetCodepointHMetrics(&font.info,c,&glyph.advance,&bearing);
+                auto* bitmap=stbtt_GetCodepointBitmap(&font.info,fs,fs,c,
+                    &glyph.w,&glyph.h,&glyph.x,&glyph.y);
+                if(bitmap && glyph.w>0 && glyph.h>0)
+                    glyph.pixels.assign(bitmap,bitmap+glyph.w*glyph.h);
+                stbtt_FreeBitmap(bitmap,nullptr);
+                ready[c]=true;
+            }
+            if(previous)
+                pen+=stbtt_GetCodepointKernAdvance(&font.info,previous,c)*fs*sx;
+            for(int row=0;row<glyph.h;++row)
+                for(int col=0;col<glyph.w;++col){
+                    const float coverage=glyph.pixels[row*glyph.w+col]/255.0f;
+                    if(coverage<0.02f) continue;
+                    const float gx=pen+(glyph.x+col)*sx;
+                    const float gy=y+7.0f*scale+(glyph.y+row)*sy;
+
+                    glColor4f(r,g,b,a*coverage);
+                    glVertex2f(gx,gy);
+                    glVertex2f(gx+sx,gy);
+                    glVertex2f(gx+sx,gy+sy);
+                    glVertex2f(gx,gy+sy);
+                }
+            pen+=glyph.advance*fs*sx;
+            previous=c;
+        }
+        glEnd();
+}
+
+static const std::array<unsigned char,240>& spatialSourceGlyph(unsigned char c){
+    static std::array<std::array<unsigned char,240>,256> cache{};
+    static std::array<bool,256> ready{};
+    auto& pixels=cache[c];
+    if(ready[c])return pixels;
+    const auto& font=cpuMenuFont(true);
+    if(!font.cpuReady)return pixels;
+    const float scale=stbtt_ScaleForPixelHeight(&font.info,24.0f);
+    int w=0,h=0,x=0,y=0;
+    auto* bitmap=stbtt_GetCodepointBitmap(&font.info,scale,scale,c,&w,&h,&x,&y);
+    if(bitmap&&w>0&&h>0){
+        const float fit=std::min(12.0f/w,20.0f/h);
+        const int dw=std::max(1,int(w*fit)),dh=std::max(1,int(h*fit));
+        for(int row=0;row<dh;++row)for(int col=0;col<dw;++col)
+            pixels[((20-dh)/2+row)*12+(12-dw)/2+col]=
+                bitmap[std::min(h-1,int(row/fit))*w+std::min(w-1,int(col/fit))];
+    }
+    stbtt_FreeBitmap(bitmap,nullptr);
+    ready[c]=true;
+    return pixels;
+}
+
+
+struct SpatialFontGlyph {
+    struct Run {float x,y,w,h;};
+    std::vector<Run> runs;
+    float advance=0;
+};
+
+static const SpatialFontGlyph& spatialFontGlyph(unsigned char c){
+    static std::array<SpatialFontGlyph,256> cache{};
+    static std::array<bool,256> ready{};
+    auto& glyph=cache[c];
+    if(ready[c])return glyph;
+
+    const auto& font=cpuMenuFont(true);
+    if(!font.cpuReady)return glyph;
+
+    constexpr float resolution=96.0f;
+    const float scale=stbtt_ScaleForPixelHeight(
+        &font.info,resolution);
+
+    int advance=0,bearing=0;
+    stbtt_GetCodepointHMetrics(
+        &font.info,c,&advance,&bearing);
+    glyph.advance=advance*scale/resolution;
+
+    int w=0,h=0,x=0,y=0;
+    auto* bitmap=stbtt_GetCodepointBitmap(
+        &font.info,scale,scale,c,&w,&h,&x,&y);
+
+    if(bitmap){
+        for(int row=0;row<h;++row){
+            int col=0;
+            while(col<w){
+                while(col<w&&bitmap[row*w+col]<128)++col;
+                const int start=col;
+                while(col<w&&bitmap[row*w+col]>=128)++col;
+                if(col>start)glyph.runs.push_back({
+                    (x+start)/resolution,
+                    -(y+row)/resolution,
+                    (col-start)/resolution,
+                    1.0f/resolution
+                });
+            }
+        }
+        stbtt_FreeBitmap(bitmap,nullptr);
+    }
+    ready[c]=true;
+    return glyph;
+}
+
+static float titlePresentationTime(){
+    using Clock=std::chrono::steady_clock;
+    static const auto started=Clock::now();
+    return std::chrono::duration<float>(Clock::now()-started).count();
+}
+
+void drawPaletteMenuTitle(const std::string& text, float centerX, float centerY, float px, float time, float opacity, float pointerX,
+    float pointerY, bool pointerActive) {
     const MenuFontAtlas& font = cpuMenuFont(true);
     if (!font.cpuReady || text.empty()) return;
     constexpr float rasterSupersample = 2.0f;
-    constexpr float rasterToScreen = 1.0f / rasterSupersample;
+    constexpr float referencePx = 96.0f;
+    const float rasterToScreen = px / (referencePx * rasterSupersample);
     struct CachedTitleGlyph {
         unsigned char code = 0;
         int bw = 0, bh = 0, xoff = 0, yoff = 0, advance = 0;
@@ -616,9 +1188,9 @@ void drawPaletteMenuTitle(const std::string& text, float centerX, float centerY,
     static std::vector<CachedTitleGlyph> cachedGlyphs;
     const float baseline = centerY + px * 0.34f;
     const float scale = stbtt_ScaleForPixelHeight(&font.info, px);
-    const float rasterScale = stbtt_ScaleForPixelHeight(&font.info, px * rasterSupersample);
-    if (std::abs(cachedPx - px) > 0.01f || cachedGlyphs.size() != text.size()) {
-        cachedPx = px;
+    const float rasterScale = stbtt_ScaleForPixelHeight(&font.info, referencePx * rasterSupersample);
+    if (std::abs(cachedPx - referencePx) > 0.01f || cachedGlyphs.size() != text.size()) {
+        cachedPx = referencePx;
         cachedGlyphs.clear();
         cachedGlyphs.reserve(text.size());
         for (unsigned char c : text) {
@@ -633,8 +1205,87 @@ void drawPaletteMenuTitle(const std::string& text, float centerX, float centerY,
             cachedGlyphs.push_back(std::move(glyph));
         }
     }
-    float pen = centerX - cpuTextWidth(text, px, true) * 0.5f;
-    int previous = 0;
+    // Presentation time survives attract-world resets.
+    using Clock=std::chrono::steady_clock;
+    static const auto started=Clock::now();
+    static auto last=started;
+    const auto now=Clock::now();
+    const float elapsed=titlePresentationTime();
+    const float dt=std::min(0.05f,std::chrono::duration<float>(now-last).count());
+    last=now;
+
+    constexpr int columns=49, rows=17;
+    struct Node {float x=0,y=0,vx=0,vy=0;};
+    static std::array<Node,columns*rows> cloth{};
+    const float textWidth=cpuTextWidth(text,px,true);
+    const float left=centerX-textWidth*0.5f-px*0.15f;
+    const float top=centerY-px*0.85f;
+    const float spanX=textWidth+px*0.30f;
+    const float spanY=px*1.45f;
+    const float radius=px*0.55f;
+
+    const int steps=std::max(1,static_cast<int>(std::ceil(dt*240.0f)));
+    const float step=dt/steps;
+    for(int sub=0;sub<steps;++sub){
+        for(int j=0;j<rows;++j)for(int i=0;i<columns;++i){
+            const int n=j*columns+i;
+            auto& a=cloth[n];
+            float targetX=0.0f,targetY=0.0f;
+
+            if(pointerActive&&elapsed>=2.0f){
+                const float dx=left+spanX*i/(columns-1)-pointerX;
+                const float dy=top+spanY*j/(rows-1)-pointerY;
+                const float d2=dx*dx+dy*dy;
+                const float r=px*0.85f;
+
+                if(d2<r*r){
+                    const float q=1.0f-d2/(r*r);
+                    const float influence=0.28f*q*q;
+                    targetX=dx*influence;
+                    targetY=dy*influence;
+                }
+            }
+
+            float ax=95.0f*(targetX-a.x)-7.0f*a.vx;
+            float ay=95.0f*(targetY-a.y)-7.0f*a.vy;
+
+            auto connect=[&](int k){
+                ax+=240.0f*(cloth[k].x-a.x);
+                ay+=240.0f*(cloth[k].y-a.y);
+            };
+            if(i>0)connect(n-1);
+            if(i+1<columns)connect(n+1);
+            if(j>0)connect(n-columns);
+            if(j+1<rows)connect(n+columns);
+
+            a.vx+=ax*step;
+            a.vy+=ay*step;
+        }
+        for(auto& a:cloth){
+            a.x+=a.vx*step;
+            a.y+=a.vy*step;
+        }
+    }
+
+    auto vertex=[&](float x,float y,float amount){
+        const float u=clampf((x-left)/spanX,0.0f,1.0f)*(columns-1);
+        const float v=clampf((y-top)/spanY,0.0f,1.0f)*(rows-1);
+        const int i=std::min(columns-2,static_cast<int>(u));
+        const int j=std::min(rows-2,static_cast<int>(v));
+        const float a=u-i,b=v-j;
+        const Node& n00=cloth[j*columns+i];
+        const Node& n10=cloth[j*columns+i+1];
+        const Node& n01=cloth[(j+1)*columns+i];
+        const Node& n11=cloth[(j+1)*columns+i+1];
+        const float dx=(n00.x*(1-a)+n10.x*a)*(1-b)
+                     +(n01.x*(1-a)+n11.x*a)*b;
+        const float dy=(n00.y*(1-a)+n10.y*a)*(1-b)
+                     +(n01.y*(1-a)+n11.y*a)*b;
+        glVertex2f(x+dx*amount,y+dy*amount);
+    };
+
+    float pen=centerX-textWidth*0.5f;
+    int previous=0;
     glBegin(GL_QUADS);
     for (std::size_t i = 0; i < text.size(); ++i) {
         const CachedTitleGlyph& glyph = cachedGlyphs[i];
@@ -658,8 +1309,7 @@ void drawPaletteMenuTitle(const std::string& text, float centerX, float centerY,
             const float startX = targetX + std::cos(angle) * radius;
             const float startY = targetY + std::sin(angle) * radius;
 
-            const float cycle = std::fmod(time, 4.0f);
-            const float p = clampf(cycle / 2.0f, 0.0f, 1.0f);
+            const float p = clampf(elapsed / 2.0f, 0.0f, 1.0f);
             const float eased = p * p * (3.0f - 2.0f * p);
 
             const float x = startX + (targetX - startX) * eased;
@@ -670,11 +1320,19 @@ void drawPaletteMenuTitle(const std::string& text, float centerX, float centerY,
                  static_cast<std::size_t>(yy) * 11u) % 25u;
             const VisualColor color = VisualIdentity::DataMosaicPalette[paletteIndex];
 
-            glColor4f(color.r, color.g, color.b, alpha);
-            glVertex2f(x, y);
-            glVertex2f(x + rasterToScreen, y);
-            glVertex2f(x + rasterToScreen, y + rasterToScreen);
-            glVertex2f(x, y + rasterToScreen);
+            const float solid=clampf((elapsed-0.65f)/1.35f,0.0f,1.0f);
+            const float merge=solid*solid*(3.0f-2.0f*solid);
+            glColor4f(
+                color.r+(0.92f-color.r)*merge,
+                color.g+(0.96f-color.g)*merge,
+                color.b+(0.95f-color.b)*merge,
+                alpha+(opacity-alpha)*merge*
+                    static_cast<float>(glyph.bitmap[yy*glyph.bw+xx])/255.0f
+            );
+            vertex(x,y,eased);
+            vertex(x+rasterToScreen,y,eased);
+            vertex(x+rasterToScreen,y+rasterToScreen,eased);
+            vertex(x,y+rasterToScreen,eased);
         }
         pen += static_cast<float>(glyph.advance) * scale;
         previous = c;
@@ -758,7 +1416,7 @@ void renderPhoneDisplayPixels(const GameState& state, const DeveloperCodecState*
 
         if(phone.supplementalActive){
             const std::string power="POWER "+std::to_string(phone.flowerStacks);
-            cpuStencilText(canvas,power,84.0f,1030.0f,30.0f,stored.r,stored.g,stored.b,0.74f,reveal);
+            cpuStencilText(canvas,power,84.0f,1030.0f,30.0f,stored.r,stored.g,stored.b,0.74f,reveal,false,false,true);
             cpuRect(canvas,84.0f,1052.0f,552.0f,10.0f,0.008f,0.020f,0.026f,0.90f);
             cpuRect(canvas,84.0f,1052.0f,552.0f*phone.supplementalFill,10.0f,stored.r,stored.g,stored.b,0.82f);
         }
@@ -823,19 +1481,20 @@ void renderPhoneDisplayPixels(const GameState& state, const DeveloperCodecState*
         const bool upgradeUnavailable=state.upgradeMenu.active && row.selectableIndex>=3 &&
             (state.progression.permanent.tokens<=0 || state.progression.permanent.levels[row.selectableIndex-3]>=5);
         const float response=selected?clampf(state.cinematic.textInteraction,0.0f,1.0f):0.0f;
-        const int gesture=response>0.035f?state.cinematic.menuPaintGesture:0;
+        const int gesture=response>0.006f?state.cinematic.menuPaintGesture:0;
+        const float pressAge=selected&&gesture==1&&!upgradeUnavailable
+            ? std::max(0.0f,-std::log(std::max(response,0.0001f))/7.0f)
+            : -1.0f;
         const VisualColor focusColor=emphasis==PhoneMenuEmphasis::Destructive?VisualIdentity::Copper:
             (emphasis==PhoneMenuEmphasis::Primary?VisualIdentity::AcidChartreuse:channelAccent);
         const float alpha = selected ? 1.0f : 0.72f;
         if (row.kind == PhoneMenuRowKind::TwoColumn) {
             const VisualColor labelColor=emphasis==PhoneMenuEmphasis::Destructive?VisualIdentity::Copper:VisualColor{selected?1.0f:0.70f,selected?1.0f:0.88f,1.0f};
-            if(selected)cpuLetterSplatter(canvas,row.label,row.labelX,row.baselineY,row.fontPx,focusColor,0.36f+response*0.34f,gesture);
-            cpuStencilText(canvas,row.label,row.labelX,row.baselineY,row.fontPx,labelColor.r,labelColor.g,labelColor.b,alpha,stencilAge);
+            cpuStencilText(canvas,row.label,row.labelX,row.baselineY,row.fontPx,labelColor.r,labelColor.g,labelColor.b,alpha,stencilAge,false,selected&&!upgradeUnavailable,false,pressAge);
             const float valueWidth=cpuStencilTextWidth(row.value,row.fontPx);
             const float valueLeft=row.valueRightX-valueWidth;
-            if(selected)cpuLetterSplatter(canvas,row.value,valueLeft,row.baselineY,row.fontPx,focusColor,0.28f+response*0.26f,gesture);
             const VisualColor valueColor=upgradeUnavailable?VisualIdentity::MetallicTeal:(selected?channelAccent:VisualIdentity::MetallicTeal);
-            cpuStencilText(canvas,row.value,valueLeft,row.baselineY,row.fontPx,valueColor.r,valueColor.g,valueColor.b,upgradeUnavailable?0.48f:(selected?0.98f:0.78f),stencilAge);
+            cpuStencilText(canvas,row.value,valueLeft,row.baselineY,row.fontPx,valueColor.r,valueColor.g,valueColor.b,upgradeUnavailable?0.48f:(selected?0.98f:0.78f),stencilAge,false,selected&&!upgradeUnavailable,state.upgradeMenu.active&&!upgradeUnavailable,pressAge);
             const float amount=phoneMenuVisualAmount(row.action,state.localSettings);
             if(amount>=0.0f&&row.horizontal==PhoneMenuHorizontal::Adjust){
                 const float trackW=150.0f,trackH=5.0f;
@@ -850,8 +1509,7 @@ void renderPhoneDisplayPixels(const GameState& state, const DeveloperCodecState*
             const bool centered=(codec&&codec->open)||(state.dead&&row.action==PhoneMenuAction::Restart);
             const VisualColor actionColor=emphasis==PhoneMenuEmphasis::Destructive?VisualIdentity::Copper:
                 (selected&&emphasis==PhoneMenuEmphasis::Primary?VisualIdentity::AcidChartreuse:VisualColor{selected?1.0f:0.70f,selected?1.0f:0.88f,1.0f});
-            if(selected)cpuLetterSplatter(canvas,row.label,centered?layout.logicalW*0.5f:row.labelX,row.baselineY,row.fontPx,focusColor,0.38f+response*0.36f,gesture,centered);
-            cpuStencilText(canvas,row.label,centered?layout.logicalW*0.5f:row.labelX,row.baselineY,row.fontPx,actionColor.r,actionColor.g,actionColor.b,alpha,stencilAge,centered);
+            cpuStencilText(canvas,row.label,centered?layout.logicalW*0.5f:row.labelX,row.baselineY,row.fontPx,actionColor.r,actionColor.g,actionColor.b,alpha,stencilAge,centered,selected&&!upgradeUnavailable,false,pressAge);
         }
     }
     if (!layout.navigationHint.empty()) {
@@ -865,6 +1523,16 @@ std::uint64_t phoneDisplayRenderKey(const GameState& state, const DeveloperCodec
     if(state.dead || state.phoneDisplay.mode == PhoneDisplayMode::Off ||
        state.phoneDisplay.mode == PhoneDisplayMode::Death)return 0;
     std::uint64_t hash = 1469598103934665603ull;
+    if((codec && codec->open && !codec->consoleFocused) ||
+       state.upgradeMenu.active || state.cinematic.introActive ||
+       !state.started ||
+       (state.started && state.uiPaused && !state.multiplayer.enabled)){
+        const auto typographyEpoch=
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count()/33;
+        hashPhoneDisplayValue(hash,static_cast<std::uint64_t>(typographyEpoch));
+    }
+
     hashPhoneDisplayValue(hash, codec && codec->open ? 1u : 0u);
     if (codec && codec->open) {
         hashPhoneDisplayValue(hash, static_cast<std::uint64_t>(codec->page));
@@ -1043,9 +1711,9 @@ void DesktopRenderer::drawPhoneDisplayTexture(const GameState& state, const Deve
         phoneDisplayCacheValid_ = true;
     }
 
-    const PhoneTransformState& phone = state.phoneTransform;
-    const float halfW = PHONE_SCREEN_WIDTH * PHONE_DISPLAY_INSET_X * state.phoneVisual.screenScale.x * 0.5f;
-    const float halfH = PHONE_SCREEN_HEIGHT * PHONE_DISPLAY_INSET_Y * state.phoneVisual.screenScale.y * 0.5f;
+    const PhoneTransformState& phone = framePhone_;
+    const float halfW = PHONE_SCREEN_WIDTH * PHONE_DISPLAY_INSET_X * framePhoneScreenScale_.x * 0.5f;
+    const float halfH = PHONE_SCREEN_HEIGHT * PHONE_DISPLAY_INSET_Y * framePhoneScreenScale_.y * 0.5f;
     const Vec3 center = phone.screenCenter + phone.screenNormal * PHONE_DISPLAY_PLANE_OFFSET;
     const Vec3 rx = phone.screenRight * halfW;
     const Vec3 uy = phone.screenUp * halfH;
@@ -1090,6 +1758,17 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
     const auto& reaction = target.visualReaction;
     auto& vertices = humanVerticesBySlot_[slot];
     if (!humanVerticesReady_[slot]) {
+        auto& sampled = enemyPoseSamples_[slot];
+        // Attack and hit onsets remain immediate even inside a held interval.
+        const bool resample = enemyPoseHz_ == 0 || target.soul.id == 0 ||
+            sampled.soulId != target.soul.id || sampled.bucket != enemyPoseBucket_ ||
+            target.humanAnimationTime < sampled.animationTime ||
+            (target.attackTimer > 0) != (sampled.attackTimer > 0) ||
+            target.attackTimer > sampled.attackTimer + 0.001f ||
+            target.attackVariant != sampled.attackVariant ||
+            target.hitFlash > sampled.hitFlash + 0.001f;
+        if (resample) {
+
         const Vec3 leftFoot=body.leftFootTarget(),rightFoot=body.rightFootTarget();
         HumanModelFootTargets footTargets{};
         footTargets.left[0]=leftFoot.x;footTargets.left[1]=leftFoot.y;footTargets.left[2]=leftFoot.z;
@@ -1107,6 +1786,10 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
         for(int i=0;i<6;++i)expression.armAngles[i]=body.armAngle(i);
         humanModel_.skin(target.humanAnimationTime,target.attackTimer,
             target.attackVariant,vertices,expression,footTargets);
+        }
+        sampled = {target.soul.id, enemyPoseBucket_,
+            target.humanAnimationTime, target.attackTimer,
+            target.hitFlash, target.attackVariant};
         humanVerticesReady_[slot] = true;
     }
     if (vertices.empty()) return;
@@ -1264,12 +1947,24 @@ void DesktopRenderer::drawEnemyReactionBillboard(const GameState& state,const Ta
     for(const Vec3& p:{center-padR-padU,center+padR-padU,center+padR+padU,center-padR+padU})glVertex3f(p.x,p.y,p.z);
     glEnd();
     const Vec3 origin=center-right*(width*0.5f)+up*(height*0.5f);
-    for(int index=0;index<visibleChars;++index){const auto rows=bitmapGlyph(phrase[index]);for(int row=0;row<7;++row)for(int col=0;col<5;++col)if(rows[row]&(1u<<(4-col))){
-        const float x=(index*6.0f+col+0.5f)*pixel*sx,y=-(row+0.5f)*pixel*sy;
-        const Vec3 p=origin+right*x+up*y,rx=right*(pixel*sx*0.48f),uy=up*(pixel*sy*0.48f);
-        glColor4f(VisualIdentity::AcidChartreuse.r,VisualIdentity::AcidChartreuse.g,VisualIdentity::AcidChartreuse.b,0.82f+activity*0.18f);glBegin(GL_QUADS);
-        for(const Vec3& q:{p-rx-uy,p+rx-uy,p+rx+uy,p-rx+uy})glVertex3f(q.x,q.y,q.z);glEnd();
-    }}
+    glBegin(GL_QUADS);
+    for(int index=0;index<visibleChars;++index){
+        const auto& glyph=spatialSourceGlyph(phrase[index]);
+        for(int row=0;row<20;++row)for(int col=0;col<12;++col){
+            const float ink=glyph[row*12+col]/255.0f;
+            if(ink<0.08f)continue;
+            const float x=(index*6.0f+(col+0.5f)*5.0f/12.0f)*pixel*sx;
+            const float y=-(row+0.5f)*7.0f/20.0f*pixel*sy;
+            const Vec3 p=origin+right*x+up*y;
+            const Vec3 rx=right*(pixel*sx*2.5f/12.0f);
+            const Vec3 uy=up*(pixel*sy*3.5f/20.0f);
+            glColor4f(VisualIdentity::AcidChartreuse.r,VisualIdentity::AcidChartreuse.g,
+                VisualIdentity::AcidChartreuse.b,ink*(0.82f+activity*0.18f));
+            for(const Vec3& q:{p-rx-uy,p+rx-uy,p+rx+uy,p-rx+uy})
+                glVertex3f(q.x,q.y,q.z);
+        }
+    }
+    glEnd();
     glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);
 }
 
@@ -1292,12 +1987,14 @@ void DesktopRenderer::drawFieldGrass(float halfWidth, float minZ, float maxZ, fl
     const float v0 = worldAligned ? minZ / scale : 0.0f;
     const float u1 = u0 + 2.0f * halfWidth / scale;
     const float v1 = v0 + (maxZ - minZ) / scale;
-    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,fieldGrassTexture_);glColor3f(1,1,1);glNormal3f(0,1,0);glBegin(GL_QUADS);
+    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,fieldGrassTexture_);
+    const bool pbrActive=beginPbr(fieldGrassTexture_);
+    glColor3f(1,1,1);glNormal3f(0,1,0);glBegin(GL_QUADS);
     glTexCoord2f(u0,v0);glVertex3f(-halfWidth,y,minZ);
     glTexCoord2f(u1,v0);glVertex3f(halfWidth,y,minZ);
     glTexCoord2f(u1,v1);glVertex3f(halfWidth,y,maxZ);
     glTexCoord2f(u0,v1);glVertex3f(-halfWidth,y,maxZ);
-    glEnd();glDisable(GL_TEXTURE_2D);
+    glEnd();endPbr(pbrActive);glDisable(GL_TEXTURE_2D);
 }
 
 void DesktopRenderer::drawCityGround(int tileIndex, bool finite) const{
@@ -1535,6 +2232,7 @@ void DesktopRenderer::drawCityStreet(const GameState& state,int tileIndex,room_e
 void DesktopRenderer::drawFacetedRock(const room_environment::EnvironmentPropSpec& prop,int roomSeed,int roomIndex,int propIndex,float zOffset,const VisualColor& color,unsigned int texture,float textureWorldScale){
     const auto mesh=faceted_rock::makeVisualMesh(prop,roomSeed,roomIndex,propIndex,zOffset);
     if(texture){glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,texture);}
+    const bool pbrActive=texture&&beginPbr(texture);
     gradedColor(color.r,color.g,color.b);glBegin(GL_TRIANGLES);
     for(int i=0;i<mesh.vertexCount;++i){
         const float x=mesh.positions[i*3],y=mesh.positions[i*3+1],z=mesh.positions[i*3+2];
@@ -1543,7 +2241,7 @@ void DesktopRenderer::drawFacetedRock(const room_environment::EnvironmentPropSpe
         if(texture){const float ax=std::abs(nx),ay=std::abs(ny),az=std::abs(nz);if(ay>=ax&&ay>=az)glTexCoord2f(x/textureWorldScale,z/textureWorldScale);else if(ax>=az)glTexCoord2f(z/textureWorldScale,y/textureWorldScale);else glTexCoord2f(x/textureWorldScale,y/textureWorldScale);}
         glVertex3f(x,y,z);
     }
-    glEnd();if(texture)glDisable(GL_TEXTURE_2D);
+    glEnd();endPbr(pbrActive);if(texture)glDisable(GL_TEXTURE_2D);
 }
 
 void DesktopRenderer::drawTaperedSegment(const Vec3& start,const Vec3& end,float startRadius,float endRadius,const VisualColor& color,int sides){
@@ -1602,7 +2300,7 @@ void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_envi
     shadowGeometryPass_=true;
     const int horizon=quality==render_contract::ShadowQuality::MappedPretty?2:1;
     for(int tile=state.topology.currentTileIndex-horizon;tile<=state.topology.currentTileIndex+horizon;++tile)drawRoomTile(state,plan,tile,response);
-    if(!state.camera.firstPerson&&state.player.alive){drawStaticModel(phoneModelList_,state.phoneTransform.position,state.phoneVisual.bodyScale,state.phoneTransform.orientation);}
+    if(!state.camera.firstPerson&&state.player.alive){drawStaticModel(phoneModelList_,framePhone_.position,framePhoneBodyScale_,framePhone_.orientation);}
     if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){drawStaticModel(phoneModelList_,peer.phoneTransform.position,peer.phoneVisual.bodyScale,peer.phoneTransform.orientation);}
     const float tileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;const auto setting=plan.setting;
     for (int offset = -1; offset <= 1; ++offset) {
@@ -1757,6 +2455,151 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
         [&](std::size_t,Vec3 center,Vec3 size){drawTexturedBox(sandTexture_,center,size,0,0,0,festiveMutation?VisualColor{0.80f,0.88f,0.92f}:VisualColor{0.91f,0.84f,0.68f},2.8f,std::fmod(state.roomIndex*0.173f,1.0f));},frameGroundFootprint_);
     if (sterile) field_island::forEachGroundOverlay({0,0.006f,z0},{ROOM_WIDTH-0.55f,0.016f,ROOM_DEPTH-0.55f},z0,island,
         [&](std::size_t,Vec3 center,Vec3 size){drawTexturedBox(sterileTileTexture_,center,size,0,0,0,{0.76f,0.79f,0.78f},1.34f,std::fmod(state.roomIndex*0.113f,1.0f));},frameGroundFootprint_);
+
+    // Experimental retained static fixture visibility.
+    if(sterile && !shadowGeometryPass_ &&
+       std::getenv("DB_BAKED_LIGHTMAP")){
+        constexpr int N=128;
+        static GLuint lightmap=0;
+        static std::vector<unsigned char> previousGeometry;
+        std::vector<unsigned char> geometry;
+        const auto append=[&](const auto& value){
+            const auto* bytes=reinterpret_cast<const unsigned char*>(&value);
+            geometry.insert(geometry.end(),bytes,bytes+sizeof(value));
+        };
+        append(state.roomSeed);
+        append(state.roomIndex);
+        append(plan.form);
+        append(lightingControl_.localLightMask);
+        for(int i=0;i<lightRig.localLightCount;++i)
+            append(lightingControl_.localLightIntensity[i]);
+        append(state.roomColliderCount);
+        for(int i=0;i<state.roomColliderCount;++i){
+            const auto& c=state.roomColliders[i];
+            append(c.minX);append(c.maxX);
+            append(c.minZ);append(c.maxZ);
+            append(c.bottomY);append(c.topY);
+        }
+
+        glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|
+                     GL_DEPTH_BUFFER_BIT|GL_TEXTURE_BIT|
+                     GL_CURRENT_BIT|GL_FOG_BIT);
+
+        if(!lightmap || geometry!=previousGeometry){
+            const auto started=std::chrono::steady_clock::now();
+            previousGeometry=geometry;
+            std::vector<unsigned char> pixels(N*N*3);
+
+            const auto blocked=[&](Vec3 a,Vec3 b){
+                const Vec3 d=b-a;
+                for(int i=0;i<state.roomColliderCount;++i){
+                    const auto& c=state.roomColliders[i];
+                    float lo=0.001f,hi=0.999f;
+                    const auto slab=[&](float p,float v,float mn,float mx){
+                        if(std::abs(v)<0.000001f)
+                            return p>=mn&&p<=mx;
+                        float t0=(mn-p)/v,t1=(mx-p)/v;
+                        if(t0>t1)std::swap(t0,t1);
+                        lo=std::max(lo,t0);
+                        hi=std::min(hi,t1);
+                        return lo<=hi;
+                    };
+                    if(slab(a.x,d.x,c.minX,c.maxX)&&
+                       slab(a.y,d.y,c.bottomY,c.topY)&&
+                       slab(a.z,d.z,c.minZ,c.maxZ))
+                        return true;
+                }
+                return false;
+            };
+
+            for(int z=0;z<N;++z)for(int x=0;x<N;++x){
+                const Vec3 p{
+                    ((x+0.5f)/N-0.5f)*ROOM_WIDTH,
+                    0.035f,
+                    ((z+0.5f)/N-0.5f)*ROOM_DEPTH
+                };
+
+                float visible=0,total=0;
+                for(int i=0;i<lightRig.localLightCount;++i){
+                    if(!(lightingControl_.localLightMask&(1u<<i)))
+                        continue;
+                    const auto& f=lightRig.localLights[i];
+                    const float intensity=f.intensity*
+                        lightingControl_.localLightIntensity[i];
+
+                    // Sample the physical width of each fixture.
+                    for(int sample=0;sample<7;++sample){
+                        Vec3 q=f.localPosition;
+                        q.x+=f.fixtureSize.x*
+                            (sample/6.0f-0.5f);
+                        const Vec3 d=q-p;
+                        const float r=std::sqrt(lengthSq(d));
+                        const float weight=intensity*
+                            std::max(0.0f,d.y/std::max(r,0.001f))/
+                            (0.48f+0.035f*r+
+                             1.25f*r*r/(f.radius*f.radius));
+                        total+=weight;
+                        if(!blocked(p,q))visible+=weight;
+                    }
+                }
+
+                const float visibility=total>0.00001f?
+                    visible/total:1.0f;
+                const float shade=0.48f+0.52f*visibility;
+                const int k=(z*N+x)*3;
+                pixels[k]=static_cast<unsigned char>(255*shade);
+                pixels[k+1]=static_cast<unsigned char>(
+                    255*(0.06f+0.94f*shade));
+                pixels[k+2]=static_cast<unsigned char>(
+                    255*(0.09f+0.91f*shade));
+            }
+
+            if(!lightmap)glGenTextures(1,&lightmap);
+            glBindTexture(GL_TEXTURE_2D,lightmap);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,N,N,0,
+                         GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
+
+            const double ms=std::chrono::duration<double,std::milli>(
+                std::chrono::steady_clock::now()-started).count();
+            std::printf("LIGHTMAP room=%d size=%dx%d bytes=%zu bake_ms=%.3f\n",
+                state.roomIndex,N,N,pixels.size(),ms);
+        }
+
+        glDisable(GL_LIGHTING);
+        glDisable(GL_FOG);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D,lightmap);
+        glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_REPLACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_DST_COLOR,GL_ZERO);
+        glDepthMask(GL_FALSE);
+        glColor4f(1,1,1,1);
+
+        const float w=ROOM_WIDTH*0.5f;
+        const float d=ROOM_DEPTH*0.5f;
+        const auto surfaceQuad=[&](float hw,float nearZ,float farZ){
+            if(farZ<=nearZ)return;
+            const auto vertex=[&](float x,float z){
+                glTexCoord2f((x+w)/(2*w),(z+d)/(2*d));
+                glVertex3f(x,0.017f,z0+z);
+            };
+            glBegin(GL_QUADS);
+            vertex(-hw,nearZ);
+            vertex( hw,nearZ);
+            vertex( hw,farZ);
+            vertex(-hw,farZ);
+            glEnd();
+        };
+        if(island){
+            for(const auto& surface:frameGroundFootprint_.surfaces())
+                surfaceQuad(surface.halfWidth,surface.minZ,surface.maxZ);
+        }else surfaceQuad(w,-d,d);
+        glPopAttrib();
+    }
     if(sterile){
         drawStructuralBox({0,ROOM_WALL_HEIGHT+0.08f,z0},{ROOM_WIDTH,0.16f,ROOM_DEPTH},0,0,0,wallR,wallG,wallB);
         glDisable(GL_LIGHTING);
@@ -2146,8 +2989,9 @@ void DesktopRenderer::drawHud(const GameState& state) const {
         for(const Vec3& p:corners) glVertex2f(cx+p.x*c-p.y*s,cy+p.x*s+p.y*c);
         glEnd();
     };
-    const auto text=[&](const std::string& value,float x,float y,float scale,float r=1.0f,float g=1.0f,float b=1.0f,float a=0.94f){
-        float pen=x;for(char c:value){if(c==' '){pen+=6*scale;continue;}const auto rows=bitmapGlyph(c);for(int row=0;row<7;++row)for(int col=0;col<5;++col)if(rows[row]&(1u<<(4-col))){const float px=pen+col*scale,py=y+row*scale;if(overlayAlpha<0.999f){quad(px-1,py,scale,scale,0,0,0,a);quad(px+1,py,scale,scale,0,0,0,a);quad(px,py-1,scale,scale,0,0,0,a);quad(px,py+1,scale,scale,0,0,0,a);}quad(px,py,scale,scale,r,g,b,a);}pen+=6*scale;}
+    const auto text=[](const std::string& value,float x,float y,float scale,
+        float r=1.0f,float g=1.0f,float b=1.0f,float a=0.94f){
+        sourceSansText(value,x,y,scale,r,g,b,a);
     };
     const auto rainbow=[&](float hue){hue-=std::floor(hue);const float x=hue*6.0f,i=std::floor(x),f=x-i,q=1.0f-f;switch(static_cast<int>(i)%6){case 0:return Vec3{1,f,0};case 1:return Vec3{q,1,0};case 2:return Vec3{0,1,f};case 3:return Vec3{0,q,1};case 4:return Vec3{f,0,1};default:return Vec3{1,0,q};}};
 
@@ -2163,9 +3007,50 @@ void DesktopRenderer::drawHud(const GameState& state) const {
         const float cx=width_*0.5f;
         const float exitLinear=state.cinematic.attractExitActive?clampf(state.cinematic.attractExitElapsed/0.62f,0.0f,1.0f):0.0f;
         const float exitEase=exitLinear*exitLinear*(3.0f-2.0f*exitLinear);
-        quad(0,0,static_cast<float>(width_),static_cast<float>(height_),0.0f,0.0f,0.0f,0.10f+exitEase*0.90f);
+        const float age=titlePresentationTime();
+        const float reveal=clampf((age-0.85f)/2.15f,0.0f,1.0f);
+        const float progress=reveal*reveal*(3.0f-2.0f*reveal);
+        if(reveal<1.0f){
+            constexpr int cols=64,rows=36;
+            const float titleY=height_*0.19f;
+            const float halfTitle=cpuTextWidth("DATA",96.0f*menuUiScale,true)*0.5f;
+            const float feather=height_*0.18f;
+            const float reach=-feather+progress*
+                (std::hypot(static_cast<float>(width_),static_cast<float>(height_))+feather*3.0f);
+
+            auto point=[&](int i,int j){
+                const float x=width_*static_cast<float>(i)/cols;
+                const float y=height_*static_cast<float>(j)/rows;
+                const float dx=std::max(0.0f,std::abs(x-cx)-halfTitle);
+                const float dy=y-titleY;
+                const float distance=std::hypot(dx,dy);
+                const float ripple=height_*0.035f*
+                    std::sin(x/width_*19.0f+y/height_*13.0f-age*2.0f)*
+                    std::sin(y/height_*17.0f-x/width_*11.0f);
+                const float q=clampf((distance+ripple-reach)/feather,0.0f,1.0f);
+                const float darkness=0.10f+0.90f*q*q*(3.0f-2.0f*q);
+                glColor4f(0,0,0,darkness+(1.0f-darkness)*exitEase);
+                glVertex2f(x,y);
+            };
+
+            for(int j=0;j<rows;++j){
+                glBegin(GL_TRIANGLE_STRIP);
+                for(int i=0;i<=cols;++i){
+                    point(i,j);
+                    point(i,j+1);
+                }
+                glEnd();
+            }
+        }else{
+            quad(0,0,static_cast<float>(width_),static_cast<float>(height_),
+                0,0,0,0.10f+exitEase*0.90f);
+        }
         const float titleOpacity=1.0f-clampf((exitEase-0.68f)/0.32f,0.0f,1.0f);
-        drawPaletteMenuTitle("DATA",cx,height_*(0.19f+exitEase*0.25f),(96.0f-exitEase*26.0f)*menuUiScale,state.time,titleOpacity);
+        drawPaletteMenuTitle("DATA",cx,height_*(0.19f+exitEase*0.25f),(96.0f-exitEase*26.0f)*menuUiScale,state.time,titleOpacity,
+            titlePointerX_*width_/framebufferWidth,
+            titlePointerY_*height_/framebufferHeight,
+            titlePointerActive_);
+
         glMatrixMode(GL_MODELVIEW);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glDisable(GL_BLEND);glEnable(GL_DEPTH_TEST);glEnable(GL_LIGHTING);return;
     }
     const bool pausedSolo=state.started&&state.uiPaused&&!state.multiplayer.enabled&&!state.upgradeMenu.active;
@@ -2247,7 +3132,7 @@ void DesktopRenderer::drawHud(const GameState& state) const {
     {const float charge=clampf(state.player.battery/100.0f,0.0f,1.0f);const bool low=state.hud.lowBattery;const VisualColor chargeColor=low?VisualIdentity::Copper:VisualIdentity::ElectricCyan;const float w=220.0f,h=5.0f,x=(width_-w)*0.5f,y=22.0f;quad(x,y,w,h,VisualIdentity::DeepPlum.r,VisualIdentity::DeepPlum.g,VisualIdentity::DeepPlum.b,0.54f);quad(x,y,std::max(h,w*charge),h,chargeColor.r,chargeColor.g,chargeColor.b,low?0.96f:0.68f);if(state.roomClear||state.depositedSouls>0){const std::string objective=state.roomClear?"PATH OPEN":std::to_string(state.depositedSouls)+" / "+std::to_string(std::max(1,state.requiredSouls));const float s=1.0f;text(objective,width_-22.0f-objective.size()*6.0f*s,height_-35.0f,s,state.roomClear?VisualIdentity::AcidChartreuse.r:VisualIdentity::ElectricCyan.r,state.roomClear?VisualIdentity::AcidChartreuse.g:VisualIdentity::ElectricCyan.g,state.roomClear?VisualIdentity::AcidChartreuse.b:VisualIdentity::ElectricCyan.b,0.74f);}}
     if(std::max(state.hud.headshotPulse,state.hud.criticalHitPulse)>0.001f){const float charge=clampf(state.hud.headshotKillCharge,0,1),pulse=std::max(state.hud.headshotPulse,state.hud.criticalHitPulse),eased=pulse*pulse,w=static_cast<float>(width_),h=static_cast<float>(height_),breath=0.5f+0.5f*std::sin(state.time*2.4f),mist=12.0f+charge*9.0f+state.hud.perfectPulse*4.0f;const Vec3 magenta{VisualIdentity::ElectricMagenta.r,VisualIdentity::ElectricMagenta.g,VisualIdentity::ElectricMagenta.b};const Vec3 violet{0.58f,0.34f,0.92f};const Vec3 cyan{VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b};const Vec3 core=mix3(violet,magenta,0.72f),accent=mix3(cyan,magenta,0.46f);const float veil=eased*(0.035f+charge*0.070f),wisp=pulse*(0.075f+charge*0.105f),spark=pulse*(0.10f+charge*0.14f);quad(0,0,w,mist,core.x,core.y,core.z,veil);quad(0,h-mist,w,mist,accent.x,accent.y,accent.z,veil);quad(0,0,mist,h,accent.x,accent.y,accent.z,veil*0.90f);quad(w-mist,0,mist,h,core.x,core.y,core.z,veil*0.90f);for(int i=0;i<3;++i){const float phase=state.time*(0.55f+i*0.17f)+i*2.1f,drift=0.5f+0.5f*std::sin(phase),len=w*(0.22f+0.10f*i+0.08f*breath),thick=1.2f+i*1.1f+charge*1.4f,alpha=wisp*(0.72f-0.14f*i),x=clampf(drift*(w+len)-len,0.0f,w-len);const Vec3 c=i==1?accent:core;quad(x,2.0f+i*4.0f,len,thick,c.x,c.y,c.z,alpha);quad(w-x-len,h-3.0f-i*4.4f,len,thick,c.x,c.y,c.z,alpha*0.82f);const float y=clampf((0.5f+0.5f*std::sin(phase*0.81f+1.7f))*(h+len)-len,0.0f,h-len);quad(2.0f+i*4.0f,y,thick,len,c.x,c.y,c.z,alpha*0.70f);quad(w-3.0f-i*4.4f,h-y-len,thick,len,c.x,c.y,c.z,alpha*0.64f);}const float corner=clampf(std::min(w,h)*0.10f,34.0f,84.0f);quad(0,0,corner,2.0f,core.x,core.y,core.z,spark);quad(0,0,2.0f,corner,accent.x,accent.y,accent.z,spark*0.85f);quad(w-corner,h-2.0f,corner,2.0f,accent.x,accent.y,accent.z,spark*0.75f);quad(w-2.0f,h-corner,2.0f,corner,core.x,core.y,core.z,spark*0.65f);}
 
-    if(state.hud.energyTicker[0]&&state.time<state.hud.energyTickerUntil){const std::string ticker=state.hud.energyTicker.data();const float scale=1.35f,tw=ticker.size()*6*scale,pw=std::max(118.0f,tw+16.0f),px=(width_-pw)*0.5f;const int type=state.hud.energyTickerType;const VisualColor tickerColor=type==1?VisualIdentity::Copper:(type==0?VisualIdentity::SignalGreen:VisualIdentity::ElectricCyan);quad(px,72,pw,18,0,0,0,0.54f);quad(px,72,pw,1,tickerColor.r,tickerColor.g,tickerColor.b,0.72f);text(ticker,(width_-tw)*0.5f,77,scale,tickerColor.r,tickerColor.g,tickerColor.b);}
+    if(!std::getenv("DB_SPATIAL_TEXT")&&state.hud.energyTicker[0]&&state.time<state.hud.energyTickerUntil){const std::string ticker=state.hud.energyTicker.data();const float scale=1.35f,tw=ticker.size()*6*scale,pw=std::max(118.0f,tw+16.0f),px=(width_-pw)*0.5f;const int type=state.hud.energyTickerType;const VisualColor tickerColor=type==1?VisualIdentity::Copper:(type==0?VisualIdentity::SignalGreen:VisualIdentity::ElectricCyan);quad(px,72,pw,18,0,0,0,0.54f);quad(px,72,pw,1,tickerColor.r,tickerColor.g,tickerColor.b,0.72f);text(ticker,(width_-tw)*0.5f,77,scale,tickerColor.r,tickerColor.g,tickerColor.b);}
     if(state.player.grabbedByTarget>=0){const std::string hint="WIGGLE  A  D";const float s=1.7f;text(hint,(width_-hint.size()*6*s)*0.5f,height_*0.69f,s,1.0f,0.82f,0.68f,0.94f);}
     if(state.player.downed){const std::string hint="SIGNAL DOWN  "+std::to_string(static_cast<int>(std::ceil(state.player.bleedoutTimer)));const float s=1.8f;text(hint,(width_-hint.size()*6*s)*0.5f,height_*0.55f,s,1.0f,0.48f,0.42f,0.96f);}
     if(state.player.inSecretRoom){const std::string hint=state.secretTv.broken?"NO SIGNAL":"SIGNAL "+std::to_string(state.secretTv.signal)+"   SHOOT TO DONATE";const float s=1.35f;text(hint,(width_-hint.size()*6*s)*0.5f,54,s,0.72f,0.94f,0.96f,0.88f);}
@@ -2280,53 +3165,29 @@ void DesktopRenderer::drawHud(const GameState& state) const {
 }
 
 void DesktopRenderer::drawDoorDataMosh(const GameState& state) const {
-    if(!datamoshTexture_)glGenTextures(1,&datamoshTexture_);
-    glBindTexture(GL_TEXTURE_2D,datamoshTexture_);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP);
-    if(!state.doorTransition.active||state.doorTransition.progress<=0.018f){
-        if(!datamoshFrameReady_||datamoshWidth_!=width_||datamoshHeight_!=height_){glCopyTexImage2D(GL_TEXTURE_2D,0,GL_RGB,0,0,width_,height_,0);datamoshWidth_=width_;datamoshHeight_=height_;datamoshFrameReady_=true;}
-        else glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width_,height_);
-        return;
+    if(state.doorTransition.active && !state.upgradeMenu.active)return;
+    if(std::getenv("DB_ANAMORPHIC_TEST") && datamoshFrameReady_)return;
+
+
+    if(!datamoshTexture_){
+        glGenTextures(1,&datamoshTexture_);
+        glBindTexture(GL_TEXTURE_2D,datamoshTexture_);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
-    if(!datamoshFrameReady_)return;
-    const float strength=clampf(state.doorTransition.progress,0,1),alpha=clampf(0.34f+strength*0.56f,0.34f,0.90f);
-    const float mvX=clampf(state.doorTransition.frameMotion.x*width_*0.045f,-20.0f,20.0f)*(0.42f+strength*0.92f);
-    const float mvY=clampf(-state.doorTransition.frameMotion.z*height_*0.030f,-24.0f,24.0f)*(0.42f+strength*0.92f);
-    glDisable(GL_LIGHTING);glDisable(GL_DEPTH_TEST);glEnable(GL_TEXTURE_2D);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
-    glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(0,width_,0,height_,-1,1);glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
-    for(int pass=5;pass>=1;--pass){const float k=pass/5.0f;glColor4f(1,1,1,(0.07f+0.09f*k)*strength);glBegin(GL_QUADS);glTexCoord2f(0,0);glVertex2f(mvX*k,mvY*k);glTexCoord2f(1,0);glVertex2f(width_+mvX*k,mvY*k);glTexCoord2f(1,1);glVertex2f(width_+mvX*k,height_+mvY*k);glTexCoord2f(0,1);glVertex2f(mvX*k,height_+mvY*k);glEnd();}
-    if(state.localSettings.particles){
-        // The captured room remains whole at the threshold,
-        // then its sampled cells peel through stable radial/depth trajectories.
-        constexpr int columns=48,rows=27;
-        const float release=1.0f-strength;
-        const float eased=1.0f-(1.0f-release)*(1.0f-release);
-        const float cellW=static_cast<float>(width_)/columns,cellH=static_cast<float>(height_)/rows;
-        const auto noise=[](unsigned int value){value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;value^=value>>16;return static_cast<float>(value&0xffffu)/65535.0f;};
-        glBegin(GL_QUADS);
-        for(int row=0;row<rows;++row)for(int column=0;column<columns;++column){
-            const unsigned int id=static_cast<unsigned int>(row*columns+column+1);
-            const float x0=column*cellW,y0=row*cellH;
-            const float centerX=x0+cellW*0.5f-width_*0.5f,centerY=y0+cellH*0.5f-height_*0.5f;
-            const float invLength=1.0f/std::max(1.0f,std::sqrt(centerX*centerX+centerY*centerY));
-            const float angle=(noise(id*17u)-0.5f)*1.1f;
-            const float radialX=centerX*invLength,radialY=centerY*invLength;
-            const float tangentX=-radialY,tangentY=radialX;
-            const float travel=(42.0f+noise(id*31u)*150.0f)*eased;
-            const float depth=(noise(id*47u)-0.5f)*0.72f;
-            const float scale=clampf(1.0f+depth*eased,0.52f,1.42f);
-            const float dx=(radialX*std::cos(angle)+tangentX*std::sin(angle))*travel+mvX*(0.35f+noise(id*61u));
-            const float dy=(radialY*std::cos(angle)+tangentY*std::sin(angle))*travel+mvY*(0.35f+noise(id*73u));
-            const float halfW=cellW*0.52f*scale,halfH=cellH*0.52f*scale,cx=x0+cellW*0.5f+dx,cy=y0+cellH*0.5f+dy;
-            const float u0=static_cast<float>(column)/columns,u1=static_cast<float>(column+1)/columns;
-            const float v0=static_cast<float>(row)/rows,v1=static_cast<float>(row+1)/rows;
-            glColor4f(1,1,1,strength*(0.72f+0.24f*noise(id*89u)));
-            glTexCoord2f(u0,v0);glVertex2f(cx-halfW,cy-halfH);glTexCoord2f(u1,v0);glVertex2f(cx+halfW,cy-halfH);glTexCoord2f(u1,v1);glVertex2f(cx+halfW,cy+halfH);glTexCoord2f(u0,v1);glVertex2f(cx-halfW,cy+halfH);
-        }
-        glEnd();
+    glBindTexture(GL_TEXTURE_2D,datamoshTexture_);
+    if(!datamoshFrameReady_||datamoshWidth_!=width_||datamoshHeight_!=height_){
+        glCopyTexImage2D(GL_TEXTURE_2D,0,GL_RGB,0,0,width_,height_,0);
+        datamoshWidth_=width_;
+        datamoshHeight_=height_;
+        datamoshFrameReady_=true;
     }else{
-        glColor4f(1,1,1,alpha);glBegin(GL_QUADS);glTexCoord2f(0,0);glVertex2f(mvX,mvY);glTexCoord2f(1,0);glVertex2f(width_+mvX,mvY);glTexCoord2f(1,1);glVertex2f(width_+mvX,height_+mvY);glTexCoord2f(0,1);glVertex2f(mvX,height_+mvY);glEnd();
+        glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width_,height_);
     }
-    glMatrixMode(GL_MODELVIEW);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glDisable(GL_BLEND);glDisable(GL_TEXTURE_2D);glEnable(GL_DEPTH_TEST);glEnable(GL_LIGHTING);
+    glGetFloatv(GL_PROJECTION_MATRIX,datamoshProjection_);
+    glGetFloatv(GL_MODELVIEW_MATRIX,datamoshView_);
 }
 
 namespace {
@@ -2353,9 +3214,91 @@ lighting_evidence::GlFixedFunctionState observeGlFixedFunctionState(const char* 
 }
 }
 
+void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) const {
+    framePhone_ = state.phoneTransform;
+    framePhoneBodyScale_ = state.phoneVisual.bodyScale;
+    framePhoneScreenScale_ = state.phoneVisual.screenScale;
+    if (phonePoseHz_ == 0 || bypass) {
+        phonePoseSample_.reset();
+        return;
+    }
+
+    // Preserve the current interpolated heading. Hold only the local articulation.
+    const Quat heading = quatNormalized({0.0f, framePhone_.orientation.y, 0.0f, framePhone_.orientation.w});
+    const std::array<int, 2> room{state.roomSeed, state.roomIndex};
+    const auto bucket = static_cast<std::int64_t>(std::floor(static_cast<double>(state.time) * phonePoseHz_ + 0.0001));
+    const bool cut = !phonePoseSample_ || phonePoseSample_->room != room ||
+        state.frame < phonePoseSample_->frame || bucket < phonePoseSample_->bucket ||
+        lengthSq(lastPhonePosition_ - state.player.pos) > 4.0f;
+    const bool landed = paperPhone_ && !cut && !lastPhoneGrounded_ && state.player.grounded;
+    if (cut) paperLandingTime_ = -1.0f;
+    if (landed) paperLandingTime_ = state.time;
+    if (cut || landed || phonePoseSample_->bucket != bucket ||
+        state.meleeVisual.actionSequence != phonePoseSample_->meleeSequence) {
+        if (!phonePoseSample_ && paperPhone_)
+            std::printf("PHONE_STYLE_ACTIVE paper-cutout hz=%d frame=%d menu_blend=%.6f\n",
+                phonePoseHz_, state.frame, state.phoneDisplay.presentationBlend);
+        const Quat inverseHeading = quatConjugate(heading);
+        phonePoseSample_ = PhonePoseSample{room, state.frame, bucket, state.meleeVisual.actionSequence,
+            rotate(inverseHeading, framePhone_.position - state.player.pos),
+            inverseHeading * framePhone_.orientation, framePhoneBodyScale_, framePhoneScreenScale_,
+            dot3(framePhone_.screenCenter - framePhone_.position, framePhone_.screenNormal)};
+        if (paperPhone_) {
+            // Keep the screen attached to the same paper cutout through each beat.
+            const auto& melee = state.meleeVisual;
+            const float landingAge = state.time - paperLandingTime_;
+            Vec3 shape{1.08f, 1.0f, 0.38f};
+            if (state.player.grounded && paperLandingTime_ >= 0 && landingAge < 0.23f)
+                shape = landingAge < 0.12f ? Vec3{1.36f, 0.72f, 0.38f} : Vec3{0.96f, 1.12f, 0.38f};
+            else if (melee.visualTimer > 0.0f || melee.airLungeLandingPending) {
+                const float progress = 1.0f - clampf(melee.visualTimer / std::max(0.001f, melee.visualDuration), 0.0f, 1.0f);
+                shape = progress < 0.18f ? Vec3{1.27f, 0.83f, 0.38f}
+                    : progress < 0.76f || melee.airLungeLandingPending ? Vec3{0.87f, 1.31f, 0.38f}
+                    : Vec3{1.18f, 0.92f, 0.38f};
+            }
+            auto& sample = *phonePoseSample_;
+            if (state.player.grounded)
+                sample.offset.y += PHONE_BODY_HEIGHT * sample.bodyScale.y * (shape.y - 1.0f) * 0.5f;
+            sample.bodyScale = {sample.bodyScale.x * shape.x, sample.bodyScale.y * shape.y, sample.bodyScale.z * shape.z};
+            sample.screenScale.x *= shape.x;
+            sample.screenScale.y *= shape.y;
+            sample.screenOffset *= shape.z;
+        }
+    }
+    lastPhonePosition_ = state.player.pos;
+    lastPhoneGrounded_ = state.player.grounded;
+    phonePoseSample_->frame = state.frame;
+    const auto& sample = *phonePoseSample_;
+    framePhone_.position = state.player.pos + rotate(heading, sample.offset);
+    framePhone_.orientation = quatNormalized(heading * sample.tilt);
+    framePhone_.screenRight = rotate(framePhone_.orientation, {1,0,0});
+    framePhone_.screenUp = rotate(framePhone_.orientation, {0,1,0});
+    framePhone_.screenNormal = rotate(framePhone_.orientation, {0,0,1});
+    framePhone_.screenCenter = framePhone_.position + framePhone_.screenNormal * sample.screenOffset;
+    framePhoneBodyScale_ = sample.bodyScale;
+    framePhoneScreenScale_ = sample.screenScale;
+}
+
 void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* codec) const {
     // All passes use this draw's pose inputs. Mirrored instances only translate the result.
+    constexpr float settledPhoneMenuBlend = 0.01f;
+    const bool bypassPhonePose = !state.started || state.uiPaused || state.attractMode ||
+        state.camera.firstPerson || !state.player.alive || state.player.downed || state.dead ||
+        state.upgradeMenu.active || state.phoneDisplay.presentationBlend > settledPhoneMenuBlend || (codec && codec->open);
+    preparePhonePose(state, bypassPhonePose);
     humanVerticesReady_.fill(false);
+    if (enemyPoseHz_ > 0) {
+        const std::array<int, 2> room{state.roomSeed, state.roomIndex};
+        const auto bucket = static_cast<std::int64_t>(std::floor(static_cast<double>(state.time) * enemyPoseHz_ + 0.0001));
+        if (room != enemyPoseRoom_ || state.frame < enemyPoseLastFrame_ || bucket < enemyPoseBucket_)
+            enemyPoseSamples_.fill({});
+        for (std::size_t slot = 0; slot < state.targets.size(); ++slot)
+            if (!state.targets[slot].alive || state.targets[slot].slurpable) enemyPoseSamples_[slot] = {};
+        enemyPoseRoom_ = room;
+        enemyPoseLastFrame_ = state.frame;
+        enemyPoseBucket_ = bucket;
+    }
+
     const auto plan=room_environment::roomPlan(state.roomSeed,state.roomIndex);
     updateCoastalWater(state,plan);
     ++fpsFrames;const auto now=std::chrono::steady_clock::now();const float elapsed=std::chrono::duration<float>(now-fpsWindowStart).count();if(elapsed>=0.5f){displayedFps=fpsFrames/elapsed;fpsFrames=0;fpsWindowStart=now;}
@@ -2472,7 +3415,86 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         constexpr int celestialSegments=28;for(int i=0;i<=celestialSegments;++i){const float a=2.0f*PI*static_cast<float>(i)/celestialSegments;const Vec3 edge=center+right*(std::cos(a)*radius)+up*(std::sin(a)*radius);glColor4f(color.r,color.g,color.b,0.0f);glVertex3f(edge.x,edge.y,edge.z);}glEnd();
         glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_FOG);glEnable(GL_LIGHTING);
     }
+    const bool inheritSurface =
+        shadowActiveTexture &&
+        datamoshFrameReady_ &&
+        (!state.upgradeMenu.active || std::getenv("DB_ANAMORPHIC_TEST")) &&
+        (state.doorTransition.active || std::getenv("DB_ANAMORPHIC_TEST")) &&
+        (state.localSettings.particles || state.localSettings.portalWindow);
+
+    if(inheritSurface){
+        float view[16],inverseView[16],oldVP[16],eyeToOld[16],projection[16];
+        glGetFloatv(GL_MODELVIEW_MATRIX,view);
+        invertRigidMatrix(view,inverseView);
+        multiplyMatrix(datamoshProjection_,datamoshView_,oldVP);
+        multiplyMatrix(oldVP,inverseView,eyeToOld);
+
+        const float bias[16]={
+            0.5f,0,0,0,
+            0,0.5f,0,0,
+            0,0,0.5f,0,
+            0.5f,0.5f,0.5f,1
+        };
+        multiplyMatrix(bias,eyeToOld,projection);
+
+        shadowActiveTexture(GL_TEXTURE1);
+        glPushAttrib(GL_TEXTURE_BIT | GL_ENABLE_BIT);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D,datamoshTexture_);
+
+        // Interpolate between inherited color modulation
+        // and the ordinary illuminated surface.
+        const float strength=std::getenv("DB_ANAMORPHIC_TEST")
+            ? 1.0f : clampf(state.doorTransition.progress,0,1);
+        const GLfloat amount[]={1-strength,1-strength,1-strength,1-strength};
+        glTexEnvfv(GL_TEXTURE_ENV,GL_TEXTURE_ENV_COLOR,amount);
+        glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_COMBINE);
+        glTexEnvi(GL_TEXTURE_ENV,GL_COMBINE_RGB,GL_INTERPOLATE);
+        glTexEnvi(GL_TEXTURE_ENV,GL_SOURCE0_RGB,GL_PREVIOUS);
+        glTexEnvi(GL_TEXTURE_ENV,GL_SOURCE1_RGB,GL_TEXTURE);
+        glTexEnvi(GL_TEXTURE_ENV,GL_SOURCE2_RGB,GL_CONSTANT);
+        glTexEnvi(GL_TEXTURE_ENV,GL_OPERAND2_RGB,GL_SRC_ALPHA);
+        glTexEnvi(GL_TEXTURE_ENV,GL_OPERAND0_RGB,GL_SRC_COLOR);
+        glTexEnvi(GL_TEXTURE_ENV,GL_OPERAND1_RGB,GL_SRC_COLOR);
+        glTexEnvi(GL_TEXTURE_ENV,GL_COMBINE_ALPHA,GL_REPLACE);
+        glTexEnvi(GL_TEXTURE_ENV,GL_SOURCE0_ALPHA,GL_PREVIOUS);
+        glTexEnvi(GL_TEXTURE_ENV,GL_OPERAND0_ALPHA,GL_SRC_ALPHA);
+
+        glMatrixMode(GL_TEXTURE);
+        glPushMatrix();
+        glLoadMatrixf(projection);
+        glMatrixMode(GL_MODELVIEW);
+
+        glPushMatrix();
+        glLoadIdentity();
+        const GLfloat planes[4][4]={
+            {1,0,0,0},{0,1,0,0},{0,0,1,0},{0,0,0,1}
+        };
+        const GLenum coords[]={GL_S,GL_T,GL_R,GL_Q};
+        const GLenum enables[]={
+            GL_TEXTURE_GEN_S,GL_TEXTURE_GEN_T,
+            GL_TEXTURE_GEN_R,GL_TEXTURE_GEN_Q
+        };
+        for(int i=0;i<4;++i){
+            glTexGeni(coords[i],GL_TEXTURE_GEN_MODE,GL_EYE_LINEAR);
+            glTexGenfv(coords[i],GL_EYE_PLANE,planes[i]);
+            glEnable(enables[i]);
+        }
+        glPopMatrix();
+        shadowActiveTexture(GL_TEXTURE0);
+    }
+
     for(int tile=state.topology.currentTileIndex-ROOM_VISUAL_HORIZON;tile<=state.topology.currentTileIndex+ROOM_VISUAL_HORIZON;++tile)drawRoomTile(state,plan,tile,lightingResponse);
+
+    if(inheritSurface){
+        shadowActiveTexture(GL_TEXTURE1);
+        glMatrixMode(GL_TEXTURE);
+        glPopMatrix();
+        glMatrixMode(GL_MODELVIEW);
+        glPopAttrib();
+        shadowActiveTexture(GL_TEXTURE0);
+    }
+
 
     // The secret room is deliberately disconnected from the repeating corridor:
     // a tiny, cheap collection of boxes makes it feel like found backstage space.
@@ -2506,22 +3528,22 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     const GLboolean phoneDepthWasEnabled=developerPhoneOverlay?glIsEnabled(GL_DEPTH_TEST):GL_FALSE;
     if(developerPhoneOverlay)glDisable(GL_DEPTH_TEST);
     if (developerPhoneOverlay || state.phoneVisual.visible || state.upgradeMenu.active) {
-        const Vec3 phonePos=state.phoneTransform.position;
+        const Vec3 phonePos=framePhone_.position;
         const auto& pv=state.phoneVisual;
-        const Quat phoneOrientation=state.phoneTransform.orientation;
+        const Quat phoneOrientation=framePhone_.orientation;
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneMetal,VisualIdentity::PhoneBody));
-        drawStaticModel(phoneModelList_,phonePos,pv.bodyScale,phoneOrientation);}
+        drawStaticModel(phoneModelList_,phonePos,framePhoneBodyScale_,phoneOrientation);}
         const float glow=std::min(1.0f,0.45f+pv.screenGlow*0.36f);
         {const ScopedMaterial material(semanticMaterial(SemanticSurface::PhoneGlass,{VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow}));
-        drawBox(state.phoneTransform.screenCenter,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*pv.screenScale.x,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*pv.screenScale.y,PHONE_SCREEN_DEPTH*0.30f},phoneOrientation,VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow);}
+        drawBox(framePhone_.screenCenter,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*framePhoneScreenScale_.x,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*framePhoneScreenScale_.y,PHONE_SCREEN_DEPTH*0.30f},phoneOrientation,VisualIdentity::PhoneEmission.r*glow,VisualIdentity::PhoneEmission.g*glow,VisualIdentity::PhoneEmission.b*glow);}
         if(developerPhoneOverlay||(state.phoneDisplay.mode!=PhoneDisplayMode::Off&&state.phoneDisplay.mode!=PhoneDisplayMode::Death))
             drawPhoneDisplayTexture(state, nullptr);
         const float idleScreenAura=0.055f+(openSky?1.0f-render_contract::celestialDaylight(atmosphereInputs.time):0.42f)*0.085f;
         glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glDepthMask(GL_FALSE);
-        drawBox(state.phoneTransform.screenCenter+state.phoneTransform.screenNormal*0.010f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*1.055f,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*1.035f,PHONE_SCREEN_DEPTH*0.18f},phoneOrientation,state.phoneDisplay.emissionColor.x,state.phoneDisplay.emissionColor.y,state.phoneDisplay.emissionColor.z,idleScreenAura);
+        drawBox(framePhone_.screenCenter+framePhone_.screenNormal*0.010f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*framePhoneScreenScale_.x*1.055f,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*framePhoneScreenScale_.y*1.035f,PHONE_SCREEN_DEPTH*0.18f},phoneOrientation,state.phoneDisplay.emissionColor.x,state.phoneDisplay.emissionColor.y,state.phoneDisplay.emissionColor.z,idleScreenAura);
         glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);
         const float captureAura=clampf(pv.captureContactAmount*0.72f+std::max(0.0f,pv.ingestBulge)*0.58f+captureActivity*0.34f+completionAfterglow*0.42f,0.0f,1.0f);
-        if(captureAura>0.015f){glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glDepthMask(GL_FALSE);const float pulse=0.92f+0.08f*std::sin(state.time*24.0f);drawBox(state.phoneTransform.screenCenter+state.phoneTransform.screenNormal*0.012f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*(1.04f+captureAura*0.12f)*pulse,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*(1.03f+captureAura*0.10f)*pulse,PHONE_SCREEN_DEPTH*0.22f},phoneOrientation,VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.14f+captureAura*0.24f);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);}
+        if(captureAura>0.015f){glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glDepthMask(GL_FALSE);const float pulse=0.92f+0.08f*std::sin(state.time*24.0f);drawBox(framePhone_.screenCenter+framePhone_.screenNormal*0.012f,{PHONE_SCREEN_WIDTH*PHONE_DISPLAY_INSET_X*framePhoneScreenScale_.x*(1.04f+captureAura*0.12f)*pulse,PHONE_SCREEN_HEIGHT*PHONE_DISPLAY_INSET_Y*framePhoneScreenScale_.y*(1.03f+captureAura*0.10f)*pulse,PHONE_SCREEN_DEPTH*0.22f},phoneOrientation,VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.14f+captureAura*0.24f);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);}
     }
     if(developerPhoneOverlay&&phoneDepthWasEnabled)glEnable(GL_DEPTH_TEST);
     if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){
@@ -2608,14 +3630,29 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
             constexpr char flowerGlyphs[]="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
             const unsigned int phase=static_cast<unsigned int>(state.time*3.0f),positionHash=static_cast<unsigned int>(std::abs(flower.pos.x)*97.0f+std::abs(flower.pos.z)*193.0f)+static_cast<unsigned int>(state.roomIndex)*17u;
             unsigned int symbolHash=(phase+positionHash)*1664525u+1013904223u;
-            const auto rows=bitmapGlyph(flowerGlyphs[(symbolHash>>16)%36u]);
+            const auto& glyph=spatialSourceGlyph(flowerGlyphs[(symbolHash>>16)%36u]);
             const Vec3 toCamera=normalized(state.camera.pos-center);const Vec3 glyphRight=normalized(cross3({0,1,0},toCamera));const Vec3 glyphUp=normalized(cross3(toCamera,glyphRight));const float glyphYaw=std::atan2(toCamera.x,toCamera.z);
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
             glEnable(GL_CULL_FACE);glCullFace(GL_BACK);
             drawBox(center,{0.72f,0.72f,0.72f},0,flower.rotationY,0,VisualIdentity::Flower.r,VisualIdentity::Flower.g,VisualIdentity::Flower.b,0.36f);
             glDisable(GL_CULL_FACE);glDepthMask(GL_TRUE);glDisable(GL_BLEND);
             drawBox(center,{0.29f,0.29f,0.29f},flower.rotationY*0.42f,-flower.rotationY*0.61f,0,VisualIdentity::FlowerCore.r,VisualIdentity::FlowerCore.g,VisualIdentity::FlowerCore.b);
-            glDisable(GL_LIGHTING);for(int row=0;row<7;++row)for(int col=0;col<5;++col)if(rows[row]&(1u<<(4-col))){const Vec3 pixel=center+toCamera*0.375f+glyphRight*((static_cast<float>(col)-2.0f)*0.072f)+glyphUp*((3.0f-static_cast<float>(row))*0.072f);drawBox(pixel,{0.058f,0.058f,0.018f},0,glyphYaw,0,0.94f,1.0f,0.86f);}glEnable(GL_LIGHTING);
+            glDisable(GL_LIGHTING);
+            glBegin(GL_QUADS);
+            for(int row=0;row<20;++row)for(int col=0;col<12;++col){
+                const float ink=glyph[row*12+col]/255.0f;
+                if(ink<0.25f)continue;
+                const Vec3 p=center+toCamera*0.375f+
+                    glyphRight*((col+0.5f-6.0f)*0.36f/12.0f)+
+                    glyphUp*((10.0f-row-0.5f)*0.504f/20.0f);
+                const Vec3 rx=glyphRight*(0.18f/12.0f);
+                const Vec3 uy=glyphUp*(0.252f/20.0f);
+                glColor4f(0.94f*ink,ink,0.86f*ink,1.0f);
+                for(const Vec3& q:{p-rx-uy,p+rx-uy,p+rx+uy,p-rx+uy})
+                    glVertex3f(q.x,q.y,q.z);
+            }
+            glEnd();
+            glEnable(GL_LIGHTING);
         }
     }
     if(completionAfterglow>0.015f&&completionWeight>0.001f){
@@ -2675,14 +3712,127 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
             drawBox(particle.pos,{size,size,size},particle.life*8.0f,particle.life*4.0f,particle.life*6.0f,color.r,color.g,color.b,(particle.material==ParticleMaterial::Environment?0.82f*t:0.9f));
         }
     }
-    if(!state.upgradeMenu.active&&(state.localSettings.particles||state.localSettings.portalWindow))drawDoorDataMosh(state);
+
     if(codec&&codec->showColliders){
         glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);glLineWidth(2.0f);
         const float z0=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
         for(int i=0;i<state.roomColliderCount;++i){const auto& c=state.roomColliders[i];drawBox({c.center.x,c.center.y,z0+c.center.z},{c.width,c.height,c.depth},0,0,0,VisualIdentity::ElectricMagenta.r,VisualIdentity::ElectricMagenta.g,VisualIdentity::ElectricMagenta.b);}
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glEnable(GL_CULL_FACE);glEnable(GL_LIGHTING);
     }
+
+    if(std::getenv("DB_SPATIAL_TEXT") && hudVisible_ &&
+       state.hud.energyTicker[0] &&
+       state.time<state.hud.energyTickerUntil){
+
+        static float lastUntil=-1.0f;
+        static int lastSeed=0;
+        static Vec3 origin{},right{},up{},normal{};
+
+        const float until=state.hud.energyTickerUntil;
+        const float age=clampf(
+            1.05f-(until-state.time),0.0f,1.05f);
+
+        if(lastUntil!=until || lastSeed!=state.roomSeed){
+            lastUntil=until;
+            lastSeed=state.roomSeed;
+
+            normal=normalized(state.camera.forward)*-1.0f;
+            right=normalized(cross3({0,1,0},normal));
+            if(lengthSq(right)<0.01f)right={1,0,0};
+            up=normalized(cross3(normal,right));
+
+            origin=state.camera.pos+
+                state.camera.forward*2.2f+
+                up*0.32f;
+        }
+
+        const char* message=state.hud.energyTicker.data();
+        const int count=static_cast<int>(std::strlen(message));
+
+        const float height=0.115f;
+        const float advance=height*0.67f;
+        const float cellX=height*0.60f/12.0f;
+        const float cellY=height/20.0f;
+        const float thickness=0.009f;
+
+        const float impulse=age*std::exp(-age*12.0f)*12.0f;
+        const float dissolve=clampf((1.05f-age)/0.24f,0,1);
+
+        const int type=state.hud.energyTickerType;
+        const VisualColor color=type==1?VisualIdentity::Copper:
+            (type==0?VisualIdentity::SignalGreen:
+                     VisualIdentity::ElectricCyan);
+
+        glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|
+                     GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+
+        glEnable(GL_DEPTH_TEST);
+        glDisable(GL_TEXTURE_2D);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+
+        const auto vertex=[](const Vec3& p){
+            glVertex3f(p.x,p.y,p.z);
+        };
+
+        glBegin(GL_QUADS);
+
+
+        float totalWidth=0;
+        for(int i=0;i<count;++i)
+            totalWidth+=spatialFontGlyph(message[i]).advance;
+
+        const float fontSize=0.19f;
+        float pen=-totalWidth*fontSize*0.5f;
+
+        for(int i=0;i<count;++i){
+            const auto& glyph=spatialFontGlyph(message[i]);
+            const float phase=i*1.618f;
+            const Vec3 center=origin+
+                right*(pen*(1.0f+impulse*0.18f))+
+                up*(age*0.16f+
+                    std::sin(age*5.0f+phase)*0.006f+
+                    impulse*std::sin(phase)*0.045f);
+
+            for(const auto& run:glyph.runs){
+                const Vec3 a=center+
+                    right*(run.x*fontSize)+
+                    up*(run.y*fontSize);
+                const Vec3 b=a+right*(run.w*fontSize);
+                const Vec3 c=b-up*(run.h*fontSize);
+                const Vec3 d=a-up*(run.h*fontSize);
+                const Vec3 depth=normal*thickness;
+
+                glColor4f(color.r,color.g,color.b,dissolve);
+                vertex(a);vertex(b);vertex(c);vertex(d);
+                vertex(a-depth);vertex(d-depth);
+                vertex(c-depth);vertex(b-depth);
+
+                glColor4f(color.r*0.48f,color.g*0.48f,
+                          color.b*0.48f,dissolve);
+                vertex(a);vertex(d);
+                vertex(d-depth);vertex(a-depth);
+                vertex(b);vertex(b-depth);
+                vertex(c-depth);vertex(c);
+                vertex(a);vertex(a-depth);
+                vertex(b-depth);vertex(b);
+                vertex(d);vertex(c);
+                vertex(c-depth);vertex(d-depth);
+            }
+            pen+=glyph.advance*fontSize;
+        }
+
+        glEnd();
+        glPopAttrib();
+    }
+
     if(hudVisible_)drawHud(state);
+    if(state.localSettings.particles||state.localSettings.portalWindow)
+        drawDoorDataMosh(state);
+
     if(codec&&codec->open)drawDeveloperCodec(*codec);
     glFlush();
 }
@@ -2693,7 +3843,10 @@ void DesktopRenderer::drawDeveloperCodec(const DeveloperCodecState& codec) const
     const float logicalW=width_/deckScale,logicalH=height_/deckScale;
     glOrtho(0,logicalW,logicalH,0,-1,1);glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
     const auto quad=[](float x,float y,float w,float h,float r,float g,float b,float a){glColor4f(r,g,b,a);glBegin(GL_QUADS);glVertex2f(x,y);glVertex2f(x+w,y);glVertex2f(x+w,y+h);glVertex2f(x,y+h);glEnd();};
-    const auto text=[&](const std::string& value,float x,float y,float scale,float r,float g,float b,float a){float pen=x;for(char c:value){if(c==' '){pen+=6*scale;continue;}const auto rows=bitmapGlyph(c);for(int row=0;row<7;++row)for(int col=0;col<5;++col)if(rows[row]&(1u<<(4-col)))quad(pen+col*scale,y+row*scale,scale,scale,r,g,b,a);pen+=6*scale;}};
+    const auto text=[](const std::string& value,float x,float y,float scale,
+        float r=1.0f,float g=1.0f,float b=1.0f,float a=0.94f){
+        sourceSansText(value,x,y,scale,r,g,b,a);
+    };
 
     const float w=1120.0f,h=610.0f,x=(logicalW-w)*0.5f,y=(logicalH-h)*0.5f;
     quad(x,y,w,h,0.005f,0.012f,0.016f,0.96f);quad(x,y,w,3,VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.94f);

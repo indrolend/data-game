@@ -1574,10 +1574,15 @@ int runCombatCrowdStress(GLFWwindow* window,HostState& host){
     GameState lateState=host.game.state();earlyState->player.souls=lateState.player.souls=0;earlyState->hud.storedSouls=lateState.hud.storedSouls=0;std::array<std::vector<double>,2> snapshots;
     for(int frame=0;frame<180;++frame)for(int order=0;order<2;++order){const int index=(frame+order)%2;const GameState& renderState=index?lateState:*earlyState;const auto begin=std::chrono::steady_clock::now();host.renderer.draw(renderState);glFinish();const auto end=std::chrono::steady_clock::now();if(frame>=30)snapshots[index].push_back(std::chrono::duration<double,std::milli>(end-begin).count());glfwSwapBuffers(window);glfwPollEvents();}
     const auto early=RuntimePerfTrace::stats(snapshots[0]),late=RuntimePerfTrace::stats(snapshots[1]);const double waveEarly=(waveAverage[0]+waveAverage[1])/2,waveLate=(waveAverage[waves-2]+waveAverage[waves-1])/2;
-    enum PeakRenderVariant { Low, Normal, Pretty, PrettyNoParticles, PrettyNoActors, PrettyNoCombatFx, PrettyNoCaptures, PrettyNoShadows, PeakRenderVariantCount };
-    constexpr std::array<const char*,PeakRenderVariantCount> variantNames{{"low","normal","pretty","pretty_no_particles","pretty_no_actors","pretty_no_combat_fx","pretty_no_captures","pretty_no_shadows"}};
+    enum PeakRenderVariant { Low, Normal, Pretty, PrettyNoParticles, PrettyNoActors, PrettyNoCombatFx, PrettyNoCaptures, PrettyNoShadows, PrettyNoPortal, PrettyNoParticlesOrPortal, PrettyDepthOnly, PeakRenderVariantCount };
+    constexpr std::array<const char*,PeakRenderVariantCount> variantNames{{"low","normal","pretty","pretty_no_particles","pretty_no_actors","pretty_no_combat_fx","pretty_no_captures","pretty_no_shadows","pretty_no_portal","pretty_no_particles_or_portal","pretty_depth_only"}};
     std::array<std::vector<double>,PeakRenderVariantCount> presetSamples;
+    const auto originalShadowControl=host.renderer.shadowControl();
+    std::printf("COMBAT_CROWD_PEAK transition=%d progress=%.4f\\n",
+        peakLoadState->doorTransition.active,
+        peakLoadState->doorTransition.progress);
     for(int variant=0;variant<PeakRenderVariantCount;++variant){
+        host.renderer.shadowControl()=originalShadowControl;
         GameState renderState=*peakLoadState;
         applyPhoneGraphicsPreset(renderState.localSettings,variant<=Pretty?variant:Pretty);
         if(variant==PrettyNoParticles)renderState.localSettings.particles=false;
@@ -1585,9 +1590,13 @@ int runCombatCrowdStress(GLFWwindow* window,HostState& host){
         if(variant==PrettyNoCombatFx){renderState.localSettings.particles=false;renderState.localSettings.shadows=false;renderState.localSettings.portalWindow=false;for(auto& target:renderState.targets)target.alive=false;for(auto& bullet:renderState.bullets)bullet.alive=false;for(auto& flower:renderState.flowers)flower.active=false;renderState.requiredSouls=0;}
         if(variant==PrettyNoCaptures)renderState.requiredSouls=0;
         if(variant==PrettyNoShadows)renderState.localSettings.shadows=false;
+        if(variant==PrettyNoPortal||variant==PrettyNoParticlesOrPortal)renderState.localSettings.portalWindow=false;
+        if(variant==PrettyNoParticlesOrPortal)renderState.localSettings.particles=false;
+        if(variant==PrettyDepthOnly)host.renderer.shadowControl().strengthScale=0.0f;
         for(int frame=0;frame<240;++frame){const auto begin=std::chrono::steady_clock::now();host.renderer.draw(renderState);glFinish();const auto end=std::chrono::steady_clock::now();if(frame>=120)presetSamples[variant].push_back(std::chrono::duration<double,std::milli>(end-begin).count());glfwSwapBuffers(window);glfwPollEvents();}
     }
     for(int variant=0;variant<PeakRenderVariantCount;++variant){const auto stats=RuntimePerfTrace::stats(presetSamples[variant]);std::printf("COMBAT_CROWD_PRESET preset=%s render_avg=%.3f render_p95=%.3f render_max=%.3f\n",variantNames[variant],stats.average,stats.p95,stats.maximum);}
+    host.renderer.shadowControl()=originalShadowControl;
     int originalWidth=1,originalHeight=1;glfwGetFramebufferSize(window,&originalWidth,&originalHeight);
     constexpr std::array<float,3> resolutionScales{{0.50f,0.75f,1.0f}};
     std::array<std::vector<double>,resolutionScales.size()> resolutionSamples;
@@ -3367,6 +3376,27 @@ int main(int argc, char** argv) {
             renderState.camera.firstPerson=false;
         }
 
+        if(renderState.attractMode){
+            double x=0,y=0;
+            int ww=0,wh=0;
+            glfwGetCursorPos(window,&x,&y);
+            glfwGetWindowSize(window,&ww,&wh);
+            static double lastPointerReport=-1;
+            if(glfwGetTime()-lastPointerReport>=1.0){
+                lastPointerReport=glfwGetTime();
+                std::printf("POINTER x=%.1f y=%.1f window=%dx%d framebuffer=%dx%d captured=%d mode=%d codec=%d exit=%d\n",
+                    x,y,ww,wh,framebufferWidth,framebufferHeight,
+                    host.mouseCaptured,glfwGetInputMode(window,GLFW_CURSOR),
+                    host.codec.open,renderState.cinematic.attractExitActive);
+                std::fflush(stdout);
+            }
+            host.renderer.setTitlePointer(
+                static_cast<float>(x*framebufferWidth/std::max(1,ww)),
+                static_cast<float>(y*framebufferHeight/std::max(1,wh)),
+                !host.codec.open
+                &&x>=0&&y>=0&&x<ww&&y<wh
+                &&!renderState.cinematic.attractExitActive);
+        }
         const auto renderBegin=std::chrono::steady_clock::now();
         host.renderer.draw(renderState,&host.codec);
         if(host.liveCaptureRequested){
