@@ -1,4 +1,7 @@
 """Prepare the native material maps and their complete mip chains offline."""
+import argparse
+import json
+import math
 from pathlib import Path
 from PIL import Image, ImageChops, ImageEnhance
 
@@ -19,8 +22,8 @@ def raw(name):
     return Image.frombytes("RGB", (SIZE, SIZE), (ROOT / name).read_bytes())
 
 
-def write_mips(image, name):
-    with (ROOT / name).open("wb") as output:
+def write_mips(image, name, output=ROOT):
+    with (output / name).open("wb") as output:
         while True:
             output.write(image.tobytes())
             if image.width == 1:
@@ -29,11 +32,9 @@ def write_mips(image, name):
             image = image.resize((width, width), Image.Resampling.BOX)
 
 
-def build_glass():
+def build_glass(settings, output):
     # A baked view-space environment: soft overcast sky, dark ground and
     # one broad rectangular light source. No outlines or internal glyphs.
-    import math
-
     def smooth(x):
         x = max(0, min(1, x))
         return x * x * (3 - 2 * x)
@@ -47,19 +48,19 @@ def build_glass():
         rx = u * q
         sky = smooth((ry + .22) / .46)
         horizon = math.exp(-((ry + .05) / .17) ** 2)
-        softbox = math.exp(-((rx + .42) / .33) ** 4 - ((ry - .60) / .22) ** 4) * smooth((1 - z) * .9)
+        softbox = math.exp(-((rx + .42) / settings['softbox_width']) ** 4 - ((ry - .60) / settings['softbox_height']) ** 4) * smooth((1 - z) * .9)
         # Pale graphite green transmitted through clear glass, restrained
         # cool-white reflection. Preserve material detail in the map itself.
         base = (34 + 176 * sky, 48 + 181 * sky, 51 + 185 * sky)
-        rgb = tuple(int(max(0, min(255, c + 36 * horizon + 142 * softbox))) for c in base)
+        rgb = tuple(int(max(0, min(255, c * settings['brightness'] + 36 * horizon + settings['highlight'] * softbox))) for c in base)
         facing = math.sqrt(max(0, 1-u*u-v*v))
         fresnel = (1-facing)**5
-        alpha = min(1, .22 + .72*fresnel + .55*softbox + .13*horizon)
+        alpha = min(1, settings['opacity'] + settings['fresnel']*fresnel + settings['highlight_opacity']*softbox + .13*horizon)
         return (*rgb, round(alpha*255))
 
     image = Image.new("RGBA", (SIZE, SIZE))
     image.putdata([sample(x, y) for y in range(SIZE) for x in range(SIZE)])
-    write_mips(image, "glass-environment-baked.rgba")
+    write_mips(image, "glass-environment-baked.rgba", output)
 
 
 def build_glass_mesh():
@@ -124,23 +125,91 @@ def build_glass_mesh():
     (ROOT.parent/"soul-glass.dbmesh").write_bytes(mesh)
 
 
-def main():
-    for name, (source, saturation, brightness) in SURFACES.items():
-        image = ImageEnhance.Color(raw(source)).enhance(saturation)
-        image = ImageEnhance.Brightness(image).enhance(brightness)
-        ao = raw(f"photo-{name}-orm.rgb").getchannel("R")
-        # Fold a restrained AO contribution into compatibility albedo.
-        # The PBR path continues using the original albedo and ORM.
-        ao = Image.blend(Image.new("L", image.size, 255), ao, .32)
+def controls():
+    # Each tuple is (default, minimum, maximum). The original defaults
+    # reproduce the retained runtime assets exactly.
+    result = {}
+    for name, (_, saturation, brightness) in SURFACES.items():
+        result[name] = {"saturation": (saturation, 0, 2),
+                        "brightness": (brightness, 0.1, 2),
+                        "ao": (.32, 0, 1)}
+    result["plaster"] = {"detail": (.22, 0, 1), "brightness": (1., .1, 2)}
+    result["glass"] = {"brightness": (1., .1, 2),
+                       "opacity": (.22, 0, 1), "fresnel": (.72, 0, 1),
+                       "highlight": (142., 0, 255),
+                       "highlight_opacity": (.55, 0, 1),
+                       "softbox_width": (.33, .05, 1),
+                       "softbox_height": (.22, .05, 1)}
+    return result
+
+
+def asset_name(material):
+    if material == "glass":
+        return "glass-environment-baked.rgba"
+    if material == "plaster":
+        return "plaster-baked.rgb"
+    return f"photo-{material}-baked.rgb"
+
+
+def bake(material, settings, output):
+    if material in SURFACES:
+        source, _, _ = SURFACES[material]
+        image = ImageEnhance.Color(raw(source)).enhance(settings["saturation"])
+        image = ImageEnhance.Brightness(image).enhance(settings["brightness"])
+        ao = raw(f"photo-{material}-orm.rgb").getchannel("R")
+        ao = Image.blend(Image.new("L", image.size, 255), ao, settings["ao"])
         image = ImageChops.multiply(image, ao.convert("RGB"))
-        write_mips(image, f"photo-{name}-baked.rgb")
-    # Fine plaster texture derived from the retained CC0 stone detail.
-    # Keep wall color controlled by the existing seeded facade palette.
-    stone = raw("photo-stone-runtime.rgb").convert("L").convert("RGB")
-    plaster = Image.blend(Image.new("RGB", stone.size, (231, 227, 219)), stone, .22)
-    write_mips(plaster, "plaster-baked.rgb")
-    build_glass()
-    build_glass_mesh()
+        write_mips(image, asset_name(material), output)
+    elif material == "plaster":
+        stone = raw("photo-stone-runtime.rgb").convert("L").convert("RGB")
+        plaster = Image.blend(Image.new("RGB", stone.size, (231, 227, 219)),
+                              stone, settings["detail"])
+        plaster = ImageEnhance.Brightness(plaster).enhance(settings["brightness"])
+        write_mips(plaster, asset_name(material), output)
+    else:
+        build_glass(settings, output)
+
+
+def main():
+    catalog = controls()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--describe", action="store_true", help="Print material controls as JSON")
+    parser.add_argument("--material", choices=catalog)
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
+    parser.add_argument("--output", type=Path, help="Preview material directory")
+    args = parser.parse_args()
+    if args.describe:
+        print(json.dumps({name: {"file": asset_name(name),
+                                 "parameters": {key: dict(zip(("default", "min", "max"), value))
+                                                for key, value in spec.items()}}
+                          for name, spec in catalog.items()}, indent=2))
+        return
+    if args.set and (not args.material or not args.output):
+        parser.error("parameter overrides require --material and --output")
+    if args.material and not args.output:
+        parser.error("single-material preview requires --output")
+    output = args.output or ROOT
+    output.mkdir(parents=True, exist_ok=True)
+    materials = [args.material] if args.material else list(catalog)
+    for material in materials:
+        settings = {key: value[0] for key, value in catalog[material].items()}
+        for item in args.set:
+            key, sep, raw_value = item.partition("=")
+            if not sep or key not in settings:
+                parser.error(f"unknown parameter: {item}")
+            try:
+                value = float(raw_value)
+            except ValueError:
+                parser.error(f"invalid value: {item}")
+            _, low, high = catalog[material][key]
+            if not math.isfinite(value) or not low <= value <= high:
+                parser.error(f"{key} must be in [{low}, {high}]")
+            settings[key] = value
+        bake(material, settings, output)
+        print(json.dumps({"material": material, "path": str(output / asset_name(material)),
+                          "parameters": settings}))
+    if not args.material and not args.output:
+        build_glass_mesh()
 
 
 if __name__ == "__main__":

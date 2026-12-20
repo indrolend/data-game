@@ -1636,6 +1636,7 @@ void printUsage() {
     std::printf("  --authoritative-state-digest  Print the canonical reset-state digest and exit.\n");
     std::printf("  --capture-frame PATH Capture a hidden frame and exit.\n");
     std::printf("  --capture-flower-frame PATH  Capture the flower/soul readability fixture.\n");
+    std::printf("  --material-preview-dir DIR  Load prepared material maps for an isolated development capture/replay.\n");
     std::printf("  --capture-room-seed N --capture-room-index N  Start a generated room fixture before capturing.\n");
     std::printf("  --capture-graphics-preset N  Override fixture quality (0 low, 1 normal, 2 pretty).\n");
     std::printf("  --capture-shadows N  Override fixture shadows (0 disabled, 1 enabled).\n");
@@ -1936,8 +1937,13 @@ const char* agentEnemyBehaviorName(gameplay::EnemyBehaviorMode mode){
 int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::path& framePath,int width,int height){
     std::uint64_t tick=0,menuRevision=0;
     const auto observe=[&](bool render=true){
+        const auto renderStart=std::chrono::steady_clock::now();
         if(render){host.renderer.draw(host.game.state());glFinish();}
+        const auto captureStart=std::chrono::steady_clock::now();
         const bool captured=render&&captureFramebuffer(framePath,width,height);
+        const auto captureEnd=std::chrono::steady_clock::now();
+        const double renderMs=render?std::chrono::duration<double,std::milli>(captureStart-renderStart).count():0.0;
+        const double captureMs=render?std::chrono::duration<double,std::milli>(captureEnd-captureStart).count():0.0;
         auto observationFramePath=framePath;
         if(captured){
             char tickSuffix[40]{};
@@ -1974,11 +1980,12 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
             if(distance<nearestObjectiveDistance){nearestObjectiveDistance=distance;objectiveIndex=index;}
         }
         const auto& identity=desktopBuildIdentity();
-        std::printf("AGENT_STATE schema=%d tick=%llu frame=%d room=%d pos=%.6f,%.6f,%.6f velocity=%.6f,%.6f,%.6f yaw=%.6f pitch=%.6f battery=%.6f souls=%d active_enemies=%d exposed_souls=%d goals=%d/%d clear=%d dead=%d frame_capture=%d scenario=interactive build_commit=%s build_configuration=%s frame_file=\"%s\"\n",
+        const std::string stateDigest=dbnet::authoritativeStateDigestHex(state);
+        std::printf("AGENT_STATE schema=%d tick=%llu frame=%d room=%d pos=%.6f,%.6f,%.6f velocity=%.6f,%.6f,%.6f yaw=%.6f pitch=%.6f battery=%.6f souls=%d active_enemies=%d exposed_souls=%d goals=%d/%d clear=%d dead=%d frame_capture=%d scenario=interactive build_commit=%s build_configuration=%s state_digest=%s render_ms=%.3f capture_ms=%.3f frame_file=\"%s\"\n",
             agent_playtest::SchemaVersion,static_cast<unsigned long long>(tick),state.frame,state.roomIndex,
             state.player.pos.x,state.player.pos.y,state.player.pos.z,state.player.vel.x,state.player.vel.y,state.player.vel.z,
             state.camera.yaw,state.camera.pitch,state.player.battery,state.player.souls,activeEnemies,exposedSouls,state.depositedSouls,state.requiredSouls,state.roomClear?1:0,state.dead?1:0,captured?1:0,
-            identity.commit.c_str(),identity.buildConfiguration.c_str(),observationFramePath.generic_string().c_str());
+            identity.commit.c_str(),identity.buildConfiguration.c_str(),stateDigest.c_str(),renderMs,captureMs,observationFramePath.generic_string().c_str());
         if(objectiveIndex<0)std::printf("AGENT_OBJECTIVE schema=%d tick=%llu valid=0 id=-1\n",agent_playtest::SchemaVersion,static_cast<unsigned long long>(tick));
         else std::printf("AGENT_OBJECTIVE schema=%d tick=%llu valid=1 id=%d pos_m=%.6f,%.6f,%.6f distance_m=%.6f\n",
             agent_playtest::SchemaVersion,static_cast<unsigned long long>(tick),objectiveIndex,
@@ -2656,6 +2663,7 @@ int main(int argc, char** argv) {
     const int captureBestRoom=argInt(argc,argv,"--capture-best-room",0);
     const float capturePlayerX=argFloat(argc,argv,"--capture-player-x",std::numeric_limits<float>::quiet_NaN());
     const float capturePlayerZ=argFloat(argc,argv,"--capture-player-z",std::numeric_limits<float>::quiet_NaN());
+    const char* materialPreview=argValue(argc,argv,"--material-preview-dir");
     const bool captureGeneratedRoom=(capturePath||agentPlaytest||evidenceScenario)&&captureRoomSeed>=0&&captureRoomIndex>=1;
     const bool isolatedPersistence=isolatesPersistentSave({
         evidenceScenario!=nullptr,
@@ -2669,6 +2677,10 @@ int main(int argc, char** argv) {
         combatRenderStress,
         combatCrowdStress
     });
+    if(hasArg(argc,argv,"--material-preview-dir")&&
+       (!materialPreview||!*materialPreview||!isolatedPersistence||DB_STOREFRONT_RELEASE)){
+        std::fprintf(stderr,"MATERIAL_PREVIEW_ERROR requires_development_capture_or_replay\n");return 2;
+    }
     std::string automaticPerfTracePath;
     const bool ordinaryDevelopmentGameplay=!isolatedPersistence&&!tvRoomTest&&!tvRoomEnter&&!traversalLab&&!slopeLab&&!rallyLab&&!roomInspector&&!multiplayerTest&&!combatRenderStress&&!combatCrowdStress;
     if(!perfTracePath&&ordinaryDevelopmentGameplay){
@@ -2936,7 +2948,7 @@ int main(int argc, char** argv) {
     glfwSetWindowFocusCallback(window, windowFocusCallback);
     glfwSetFramebufferSizeCallback(window, framebufferCallback);
 
-    if(!host.renderer.setAssetRoot(assetRoot/"models")) return 1;
+    if(!host.renderer.setAssetRoot(assetRoot/"models",materialPreview?std::filesystem::path(materialPreview):std::filesystem::path{})) return 1;
     glfwSetWindowTitle(window,"Data");
     // Let the platform compositor pace presentation while gameplay remains fixed
     // at 60 Hz. The renderer interpolates camera state between simulation ticks.

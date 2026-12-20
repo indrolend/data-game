@@ -638,7 +638,7 @@ unsigned int compileStaticModel(const StaticModelData& model, bool shadow = fals
 
 }
 
-bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
+bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std::filesystem::path& materialPreview) {
     tvGifWall_.load(root.parent_path()/"tv-gifs");
     const std::filesystem::path fontRoot = root.parent_path() / "fonts";
     const bool menuRegularLoaded = menuRegularFont.load(fontRoot / "SourceSans3-Regular.ttf");
@@ -687,10 +687,41 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     };
     const auto materialRoot=root/"materials";
     const bool usePbr=std::getenv("DB_PBR")!=nullptr;
-    const bool plasterLoaded=loadPhotoMaterial(materialRoot/"plaster-baked.rgb",plasterTexture_);
+    const std::array<const char*,9> preparedNames{{
+        "photo-grass-baked.rgb","photo-bark-baked.rgb","photo-stone-baked.rgb",
+        "photo-metal-baked.rgb","photo-sand-baked.rgb","photo-sterile-tile-baked.rgb",
+        "photo-tv-baked.rgb","plaster-baked.rgb","glass-environment-baked.rgba"
+    }};
+    if(!materialPreview.empty()){
+        if(usePbr||!std::filesystem::is_directory(materialPreview)){
+            std::fprintf(stderr,"MATERIAL_PREVIEW_ERROR invalid_directory_or_pbr\n");
+            return false;
+        }
+        bool any=false;
+        for(const auto& entry:std::filesystem::directory_iterator(materialPreview)){
+            const std::string name=entry.path().filename().string();
+            const bool known=std::find_if(preparedNames.begin(),preparedNames.end(),
+                [&](const char* allowed){return name==allowed;})!=preparedNames.end();
+            if(!known||!entry.is_regular_file()){
+                std::fprintf(stderr,"MATERIAL_PREVIEW_ERROR unexpected_file=%s\n",name.c_str());
+                return false;
+            }
+            any=true;
+        }
+        if(!any){std::fprintf(stderr,"MATERIAL_PREVIEW_ERROR empty_directory\n");return false;}
+    }
+    const auto preparedPath=[&](const char* name){
+        const auto selected=materialPreview.empty()?materialRoot/name:materialPreview/name;
+        const bool overridden=!materialPreview.empty()&&std::filesystem::exists(selected);
+        const auto path=overridden?selected:materialRoot/name;
+        if(!materialPreview.empty())std::printf("MATERIAL_PREVIEW_MAP file=%s override=%d path=%s\n",
+            name,overridden?1:0,path.string().c_str());
+        return path;
+    };
+    const bool plasterLoaded=loadPhotoMaterial(preparedPath("plaster-baked.rgb"),plasterTexture_);
     StaticModelData soulGlass;
     soulGlassModelList_=soulGlass.load((root/"soul-glass.dbmesh").string())?compileStaticModel(soulGlass,false,true):0;
-    const bool glassLoaded=loadPhotoMaterial(materialRoot/"glass-environment-baked.rgba",soulGlassTexture_);
+    const bool glassLoaded=loadPhotoMaterial(preparedPath("glass-environment-baked.rgba"),soulGlassTexture_);
     if(glassLoaded){
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
@@ -710,12 +741,12 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
             foliageLoaded=true;
         }
     }
-    const bool grassPhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-grass.rgb":"photo-grass-baked.rgb"),fieldGrassTexture_);
-    const bool barkPhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-bark.rgb":"photo-bark-baked.rgb"),barkTexture_);
-    const bool stonePhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-stone-runtime.rgb":"photo-stone-baked.rgb"),stoneTexture_);
-    const bool metalPhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-metal-runtime.rgb":"photo-metal-baked.rgb"),metalTexture_);
-    const bool sandPhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-sand.rgb":"photo-sand-baked.rgb"),sandTexture_);
-    const bool sterileTileLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-sterile-tile.rgb":"photo-sterile-tile-baked.rgb"),sterileTileTexture_);
+    const bool grassPhotoLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-grass.rgb":preparedPath("photo-grass-baked.rgb"),fieldGrassTexture_);
+    const bool barkPhotoLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-bark.rgb":preparedPath("photo-bark-baked.rgb"),barkTexture_);
+    const bool stonePhotoLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-stone-runtime.rgb":preparedPath("photo-stone-baked.rgb"),stoneTexture_);
+    const bool metalPhotoLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-metal-runtime.rgb":preparedPath("photo-metal-baked.rgb"),metalTexture_);
+    const bool sandPhotoLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-sand.rgb":preparedPath("photo-sand-baked.rgb"),sandTexture_);
+    const bool sterileTileLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-sterile-tile.rgb":preparedPath("photo-sterile-tile-baked.rgb"),sterileTileTexture_);
 
     if(std::getenv("DB_PBR")){
         pbr.tile=sterileTileTexture_;
@@ -768,7 +799,7 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     televisionModelList=television.load((root/"television.dbmesh").string())
         ?compileStaticModel(television):0;
     auto& tvMaterial=pbr.additional[4];
-    const bool tvAlbedoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-tv.rgb":"photo-tv-baked.rgb"),televisionTexture);
+    const bool tvAlbedoLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-tv.rgb":preparedPath("photo-tv-baked.rgb"),televisionTexture);
     tvMaterial.albedo=televisionTexture;
     const bool tvNormalLoaded=loadPhotoMaterial(materialRoot/"photo-tv-normal.rgb",tvMaterial.normal);
     const bool tvOrmLoaded=loadPhotoMaterial(materialRoot/"photo-tv-orm.rgb",tvMaterial.orm);
