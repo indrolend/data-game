@@ -92,6 +92,17 @@ int main(){
     }
     require(valid==11820,"phone authored normals invalid");
     require(rejected==0,"phone contains rejected authored normals");
+    StaticModelData glass;
+    require(glass.load(DB_SOUL_GLASS_MODEL_PATH)&&glass.valid(),"glass model failed to load");
+    require(glass.vertices.size()==132u*3u,"glass chamfer triangle count");
+    for(std::size_t i=0;i<glass.vertices.size();i+=9){
+        Vec3 a{glass.vertices[i],glass.vertices[i+1],glass.vertices[i+2]};
+        Vec3 b{glass.vertices[i+3],glass.vertices[i+4],glass.vertices[i+5]};
+        Vec3 c{glass.vertices[i+6],glass.vertices[i+7],glass.vertices[i+8]};
+        Vec3 face{};
+        require(triangle_geometry::faceNormal(a,b,c,face),"glass degenerate triangle");
+        require(near(face.x,glass.normals[i])&&near(face.y,glass.normals[i+1])&&near(face.z,glass.normals[i+2]),"glass winding/normal mismatch");
+    }
     validateNormalizedArchitecturalMesh(DB_CITY_WALL_WINDOW_MODEL_PATH,8000);
     validateNormalizedArchitecturalMesh(DB_CITY_WALL_DOOR_MODEL_PATH,6000);
     validateCityCorner();

@@ -561,66 +561,6 @@ void cube(bool drawTop = true) {
     glEnd();
 }
 
-// A face-local optical aperture. Three nested reflected planes suggest depth
-// beyond the cube without a scene render, extra texture, or gameplay state.
-void drawSoulOptics(const Vec3& center, const Vec3& scale, float yaw,
-                    const Vec3& eye, const VisualColor& tint, float opacity,
-                    int variant) {
-    const float c=std::cos(yaw), sn=std::sin(yaw);
-    const Vec3 d=eye-center;
-    const Vec3 localEye{c*d.x-sn*d.z,d.y,sn*d.x+c*d.z};
-    struct Face { Vec3 normal, right, up; };
-    const Face faces[]={
-        {{0,0,1},{1,0,0},{0,1,0}}, {{0,0,-1},{-1,0,0},{0,1,0}},
-        {{1,0,0},{0,0,-1},{0,1,0}}, {{-1,0,0},{0,0,1},{0,1,0}},
-        {{0,1,0},{1,0,0},{0,0,-1}}, {{0,-1,0},{1,0,0},{0,0,1}}
-    };
-    glPushMatrix();
-    glTranslatef(center.x,center.y,center.z);
-    glRotatef(yaw*180.0f/PI,0,1,0);
-    glScalef(scale.x,scale.y,scale.z);
-    glDisable(GL_LIGHTING);
-    for(const Face& face:faces){
-        const Vec3 n=face.normal, u=face.right, v=face.up;
-        const float halfExtent=0.5f*(std::abs(n.x)*scale.x+std::abs(n.y)*scale.y+std::abs(n.z)*scale.z);
-        if(dot3(localEye,n)<=halfExtent)continue;
-        const Vec3 view=normalized(localEye);
-        const float facing=clampf(dot3(view,n),0.0f,1.0f);
-        const float rim=(1-facing)*(1-facing);
-        const Vec3 reflected=n*(2*facing)-view;
-        const float sky=clampf(0.5f+reflected.y*0.5f,0.0f,1.0f);
-        auto vertex=[&](float x,float y){
-            const Vec3 p=n*0.5f+u*x+v*y;
-            glVertex3f(p.x,p.y,p.z);
-        };
-        const float reflection=variant==2?0.0f:rim;
-        glColor4f(tint.r*0.45f+sky*0.12f+reflection*0.20f,
-                  tint.g*0.55f+sky*0.20f+reflection*0.26f,
-                  tint.b*0.60f+sky*0.32f+reflection*0.25f,
-                  clampf(opacity*(0.72f+reflection*1.5f),0.0f,0.8f));
-        glBegin(GL_QUADS);
-        vertex(-.5f,-.5f);vertex(.5f,-.5f);vertex(.5f,.5f);vertex(-.5f,.5f);
-        glEnd();
-        if(variant==1)continue;
-        // Shift each virtual plane by its depth and the view direction. Clamp
-        // inside the aperture, preserving the cube silhouette at grazing angles.
-        const float parallaxX=clampf(dot3(view,u)*.16f/std::max(.22f,facing),-.16f,.16f);
-        const float parallaxY=clampf(dot3(view,v)*.16f/std::max(.22f,facing),-.16f,.16f);
-        for(int layer=0;layer<4;++layer){
-            const float depth=static_cast<float>(layer)/3.0f;
-            const float r=.46f-depth*.29f;
-            const float x=parallaxX*depth,y=parallaxY*depth;
-            glColor4f(.36f+sky*.34f,.80f+sky*.17f,.91f,
-                      opacity*(.95f-depth*.35f));
-            glBegin(GL_LINE_LOOP);
-            vertex(x-r,y-r);vertex(x+r,y-r);vertex(x+r,y+r);vertex(x-r,y+r);
-            glEnd();
-        }
-    }
-    glEnable(GL_LIGHTING);
-    glPopMatrix();
-}
-
 bool usesFieldIsland(const GameState& state) {
     return room_environment::hasFiniteGround(room_environment::roomBoundary(state.roomSeed,state.roomIndex),
         state.rallyLab || state.traversalLab || state.slopeLab);
@@ -722,16 +662,39 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
         constexpr int size=512;
         std::ifstream input(path,std::ios::binary);
         std::vector<unsigned char> pixels(std::istreambuf_iterator<char>(input),{});
-        if(pixels.size()!=static_cast<std::size_t>(size*size*3))return false;
+        const bool rgba=path.extension()==".rgba";
+        const std::size_t channels=rgba?4u:3u;
+        const GLenum format=rgba?GL_RGBA:GL_RGB;
+        const std::size_t baseBytes=size*size*channels;
+        const std::size_t mipBytes=(size*size*4u-1u)/3u*channels;
+        const bool mipmapped=pixels.size()==mipBytes;
+        if(pixels.size()!=baseBytes&&!mipmapped)return false;
         glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,mipmapped?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,size,size,0,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
+        std::size_t offset=0;
+        for(int width=size,level=0;;width/=2,++level){
+            // RGB rows below four pixels require byte alignment.
+            glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+            glTexImage2D(GL_TEXTURE_2D,level,format,width,width,0,format,GL_UNSIGNED_BYTE,pixels.data()+offset);
+            offset+=static_cast<std::size_t>(width)*width*channels;
+            if(!mipmapped||width==1)break;
+        }
+        glPixelStorei(GL_UNPACK_ALIGNMENT,4);
         return true;
     };
     const auto materialRoot=root/"materials";
+    const bool usePbr=std::getenv("DB_PBR")!=nullptr;
+    const bool plasterLoaded=loadPhotoMaterial(materialRoot/"plaster-baked.rgb",plasterTexture_);
+    StaticModelData soulGlass;
+    soulGlassModelList_=soulGlass.load((root/"soul-glass.dbmesh").string())?compileStaticModel(soulGlass,false,true):0;
+    const bool glassLoaded=loadPhotoMaterial(materialRoot/"glass-environment-baked.rgba",soulGlassTexture_);
+    if(glassLoaded){
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    }
     bool foliageLoaded=false;
     {
         constexpr int size=512;
@@ -747,12 +710,12 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
             foliageLoaded=true;
         }
     }
-    const bool grassPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-grass.rgb",fieldGrassTexture_);
-    const bool barkPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-bark.rgb",barkTexture_);
-    const bool stonePhotoLoaded=loadPhotoMaterial(materialRoot/"photo-stone-runtime.rgb",stoneTexture_);
-    const bool metalPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-metal-runtime.rgb",metalTexture_);
-    const bool sandPhotoLoaded=loadPhotoMaterial(materialRoot/"photo-sand.rgb",sandTexture_);
-    const bool sterileTileLoaded=loadPhotoMaterial(materialRoot/"photo-sterile-tile.rgb",sterileTileTexture_);
+    const bool grassPhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-grass.rgb":"photo-grass-baked.rgb"),fieldGrassTexture_);
+    const bool barkPhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-bark.rgb":"photo-bark-baked.rgb"),barkTexture_);
+    const bool stonePhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-stone-runtime.rgb":"photo-stone-baked.rgb"),stoneTexture_);
+    const bool metalPhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-metal-runtime.rgb":"photo-metal-baked.rgb"),metalTexture_);
+    const bool sandPhotoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-sand.rgb":"photo-sand-baked.rgb"),sandTexture_);
+    const bool sterileTileLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-sterile-tile.rgb":"photo-sterile-tile-baked.rgb"),sterileTileTexture_);
 
     if(std::getenv("DB_PBR")){
         pbr.tile=sterileTileTexture_;
@@ -805,7 +768,7 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     televisionModelList=television.load((root/"television.dbmesh").string())
         ?compileStaticModel(television):0;
     auto& tvMaterial=pbr.additional[4];
-    const bool tvAlbedoLoaded=loadPhotoMaterial(materialRoot/"photo-tv.rgb",televisionTexture);
+    const bool tvAlbedoLoaded=loadPhotoMaterial(materialRoot/(usePbr?"photo-tv.rgb":"photo-tv-baked.rgb"),televisionTexture);
     tvMaterial.albedo=televisionTexture;
     const bool tvNormalLoaded=loadPhotoMaterial(materialRoot/"photo-tv-normal.rgb",tvMaterial.normal);
     const bool tvOrmLoaded=loadPhotoMaterial(materialRoot/"photo-tv-orm.rgb",tvMaterial.orm);
@@ -835,6 +798,9 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     const auto require=[&](bool loaded,const char* relative){
         if(!loaded){std::fprintf(stderr,"Required asset failed: %s\n",(root/relative).string().c_str());valid=false;}
     };
+    require(glassLoaded,"materials/glass-environment-baked.rgba");
+    require(soulGlassModelList_,"soul-glass.dbmesh");
+    require(plasterLoaded,"materials/plaster-baked.rgb");
     require(televisionModelList,"television.dbmesh");
     require(tvAlbedoLoaded,"materials/photo-tv.rgb");
     require(tvNormalLoaded,"materials/photo-tv-normal.rgb");
@@ -2099,11 +2065,17 @@ void DesktopRenderer::drawEnemyReactionBillboard(const GameState& state,const Ta
 void DesktopRenderer::drawSoulFlesh(const TargetState& target,const Vec3& center){
     auto index=[](int x,int y,int z){return x+y*3+z*9;};
     auto emitQuad=[&](int ia,int ib,int ic,int id){const Vec3 a=center+target.latticeSurfacePos[ia],b=center+target.latticeSurfacePos[ib],c=center+target.latticeSurfacePos[ic],d=center+target.latticeSurfacePos[id];Vec3 n{};triangle_geometry::faceNormal(a,b,c,n);glNormal3f(n.x,n.y,n.z);glVertex3f(a.x,a.y,a.z);glVertex3f(b.x,b.y,b.z);glVertex3f(c.x,c.y,c.z);triangle_geometry::faceNormal(a,c,d,n);glNormal3f(n.x,n.y,n.z);glVertex3f(a.x,a.y,a.z);glVertex3f(c.x,c.y,c.z);glVertex3f(d.x,d.y,d.z);};
-    gradedColor(VisualIdentity::DigitalBlood.r,VisualIdentity::DigitalBlood.g,VisualIdentity::DigitalBlood.b);glBegin(GL_TRIANGLES);
+    const float fleshOpacity=1.0f-visualSmooth01(clampf((target.soulMorph-.48f)/.50f,0.0f,1.0f));
+    if(fleshOpacity>0.001f){
+    glPushAttrib(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_ENABLE_BIT);
+    if(fleshOpacity<.999f){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);}
+    gradedColor(VisualIdentity::DigitalBlood.r,VisualIdentity::DigitalBlood.g,VisualIdentity::DigitalBlood.b,fleshOpacity);glBegin(GL_TRIANGLES);
     for(int y=0;y<2;++y)for(int z=0;z<2;++z){emitQuad(index(0,y,z),index(0,y+1,z),index(0,y+1,z+1),index(0,y,z+1));emitQuad(index(2,y,z),index(2,y,z+1),index(2,y+1,z+1),index(2,y+1,z));}
     for(int x=0;x<2;++x)for(int z=0;z<2;++z){emitQuad(index(x,0,z),index(x,0,z+1),index(x+1,0,z+1),index(x+1,0,z));emitQuad(index(x,2,z),index(x+1,2,z),index(x+1,2,z+1),index(x,2,z+1));}
     for(int x=0;x<2;++x)for(int y=0;y<2;++y){emitQuad(index(x,y,0),index(x+1,y,0),index(x+1,y+1,0),index(x,y+1,0));emitQuad(index(x,y,2),index(x,y+1,2),index(x+1,y+1,2),index(x+1,y,2));}
     glEnd();
+    glPopAttrib();
+    }
     if(target.tetherVisible){const Vec3 base=target.tetherAnchor,apex=target.tetherDestination,axis=base-apex;const float len=length(axis);if(len>0.001f){const Vec3 forward=axis*(1.0f/len);const Vec3 reference=std::abs(forward.y)>0.92f?Vec3{1,0,0}:Vec3{0,1,0};const Vec3 right=normalized(cross3(forward,reference)),up=normalized(cross3(right,forward));const float activity=clampf(std::max(target.vacuumPullAmount,target.ingestProgress),0.0f,1.0f),radius=0.11f+target.tetherWidth*0.16f+activity*0.035f;constexpr int segments=20;glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE);glDepthMask(GL_FALSE);glBegin(GL_TRIANGLE_FAN);glColor4f(VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.15f+activity*0.10f);glVertex3f(apex.x,apex.y,apex.z);for(int i=0;i<=segments;++i){const float angle=2.0f*PI*static_cast<float>(i)/segments;const Vec3 edge=base+right*(std::cos(angle)*radius)+up*(std::sin(angle)*radius);glColor4f(VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.012f+activity*0.018f);glVertex3f(edge.x,edge.y,edge.z);}glEnd();glDepthMask(GL_TRUE);glDisable(GL_BLEND);glEnable(GL_LIGHTING);}}
 }
 
@@ -2822,7 +2794,11 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
         const bool coastalRock=coastal&&!wireframeMutation&&!gummyMutation;
         if(plan.setting==room_environment::RoomSetting::City){
             const VisualColor plaster=(i%3)==0?VisualColor{0.40f,0.38f,0.34f}:((i%3)==1?VisualColor{0.34f,0.37f,0.38f}:VisualColor{0.42f,0.36f,0.33f});
-            drawBox({c.center.x,c.center.y,z0+c.center.z},{c.width,c.height,c.depth},0,0,0,plaster.r,plaster.g,plaster.b);
+            if(shadowGeometryPass_)
+                drawBox({c.center.x,c.center.y,z0+c.center.z},{c.width,c.height,c.depth},0,0,0,plaster.r,plaster.g,plaster.b);
+            else
+                drawTexturedBox(plasterTexture_,{c.center.x,c.center.y,z0+c.center.z},{c.width,c.height,c.depth},0,0,0,
+                    {plaster.r*1.18f,plaster.g*1.18f,plaster.b*1.18f},1.7f,materialPhase);
         }else if(coastalRock){
             const auto role=room_environment::obstacleRole(plan,state.roomSeed,state.roomIndex,i);
             const room_environment::EnvironmentPropSpec rock{room_environment::EnvironmentPrimitive::Rock,role,{c.center.x,c.bottomY,c.center.z},{c.width,c.height/0.71f,c.depth},materialPhase*0.34f,static_cast<unsigned char>(i%3)};
@@ -3723,9 +3699,14 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         glDisable(GL_BLEND); glEnable(GL_LIGHTING);
     }
 
-    struct TranslucentSoulDraw { Vec3 center; Vec3 scale; float rotationY; VisualColor color; float opacity; float distanceSquared; };
-    std::array<TranslucentSoulDraw,TARGET_COUNT*3> translucentSouls{};
+    struct TranslucentSoulDraw { Vec3 center; Vec3 scale; float pitch,yaw,roll; VisualColor color; float opacity; float distanceSquared; };
+    std::array<TranslucentSoulDraw,TARGET_COUNT*3+CAPTURE_COUNT*(2*ROOM_VISUAL_HORIZON+1)+BULLET_COUNT> translucentSouls{};
     int translucentSoulCount=0;
+    const auto queueGlass=[&](const Vec3& center,const Vec3& scale,float pitch,float yaw,float roll,
+                              const VisualColor& color,float opacity){
+        const Vec3 delta=center-state.camera.pos;
+        translucentSouls[translucentSoulCount++]={center,scale,pitch,yaw,roll,color,opacity,lengthSq(delta)};
+    };
     const float tileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
     for(int offset=-1;offset<=1;++offset)for (std::size_t slot = 0; slot < state.targets.size(); ++slot) {
         if (!state.targets[slot].alive) continue;
@@ -3744,10 +3725,9 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
             const Vec3 soulCenter=p+Vec3{0,0.57f+sv.verticalOffset,0};
             drawSoulFlesh(target,soulCenter);
             const float cube=0.72f*0.78f*target.scale*sv.morphScale;
-            const Vec3 delta=soulCenter-state.camera.pos;
             const VisualColor prismColor={sv.color.r*0.48f+VisualIdentity::SoulPrism.r*0.52f,sv.color.g*0.48f+VisualIdentity::SoulPrism.g*0.52f,sv.color.b*0.48f+VisualIdentity::SoulPrism.b*0.52f};
-            const float readableShellOpacity=clampf(sv.shellOpacity*0.64f,0.08f,0.42f);
-            translucentSouls[translucentSoulCount++]={soulCenter,{cube*sv.scale.x,cube*sv.scale.y,cube*sv.scale.z},sv.rotationY,prismColor,readableShellOpacity,delta.x*delta.x+delta.y*delta.y+delta.z*delta.z};
+            const float readableShellOpacity=clampf(sv.shellOpacity/0.68f,0.06f,1.0f)*target.soulCubeAmount;
+            queueGlass(soulCenter,{cube*sv.scale.x,cube*sv.scale.y,cube*sv.scale.z},0,sv.rotationY,0,prismColor,readableShellOpacity);
         }
         // Let the final startled utterance bridge the physical body and its
         // newly exposed data substrate instead of vanishing on the kill tick.
@@ -3757,34 +3737,50 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         applyMappedShadow(state,plan,lightingResponse,shadowQuality,mappedStrength);
         if(shadowControl_.showDepthMap)drawShadowDepthMap();
     }
-    std::sort(translucentSouls.begin(),translucentSouls.begin()+translucentSoulCount,[](const auto& a,const auto& b){return a.distanceSquared>b.distanceSquared;});
-    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
-    // Draw one camera-facing surface of each convex shell. With culling
-    // disabled, several cube faces compound alpha and produce false opacity.
-    glEnable(GL_CULL_FACE); glCullFace(GL_BACK);
-    // Selectable only for matched visual experiments; the composed optical
-    // response is the ordinary presentation. No authoritative state changes.
-    static const int soulOptics=[](){const char* value=std::getenv("DB_SOUL_OPTICS");return value?std::max(0,std::min(3,std::atoi(value))):3;}();
-    for(int i=0;i<translucentSoulCount;++i){
-        const auto& soul=translucentSouls[i];
-        if(soulOptics==0)drawBox(soul.center,soul.scale,0,soul.rotationY,0,soul.color.r,soul.color.g,soul.color.b,soul.opacity);
-        else drawSoulOptics(soul.center,soul.scale,soul.rotationY,state.camera.pos,soul.color,soul.opacity,soulOptics);
-    }
-    glDisable(GL_CULL_FACE); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
     for(int offset=-ROOM_VISUAL_HORIZON;offset<=ROOM_VISUAL_HORIZON;++offset)for (int captureIndex=0;captureIndex<state.requiredSouls;++captureIndex) {
         const auto& capture=state.captures[captureIndex];
         Vec3 p=capture.pos; p.z+=tileOrigin+static_cast<float>(offset)*ROOM_DEPTH;
         drawBox(p+Vec3{0,0,-0.04f},{0.72f,0.72f,0.06f},0,0,0,VisualIdentity::MetallicTeal.r*0.74f,VisualIdentity::MetallicTeal.g*0.74f,VisualIdentity::MetallicTeal.b*0.74f);
         drawBox(p,{0.52f,0.52f,0.08f},0,0,0,0.02f,0.03f,0.04f);
-        if(capture.filled) drawBox(p+Vec3{0,0,0.12f},{0.36f,0.36f,0.36f},state.time*1.5f,state.time*2.0f,state.time,VisualIdentity::SoulBase.r,VisualIdentity::SoulBase.g,VisualIdentity::SoulBase.b);
+        if(capture.filled) queueGlass(p+Vec3{0,0,0.12f},{0.36f,0.36f,0.36f},state.time*1.5f,state.time*2.0f,state.time,VisualIdentity::SoulBase,1.0f);
     }
-    // Opaque soul projectiles resolve first. Power flowers then retain their
-    // own readable shell/core/glyph hierarchy instead of being visually
-    // replaced by a coincident brown cube.
+    // Captured and released souls use the same prepared solid material.
     for (const auto& bullet:state.bullets) if (bullet.alive) {
         const float size=0.72f*1.12f*(bullet.brute?1.7f:1.0f);
-        drawBox(bullet.pos,{size,size,size},bullet.spin*1.2f,bullet.spin*1.7f,bullet.spin*0.9f,VisualIdentity::SoulBase.r,VisualIdentity::SoulBase.g,VisualIdentity::SoulBase.b,0.68f);
+        queueGlass(bullet.pos,{size,size,size},bullet.spin*1.2f,bullet.spin*1.7f,bullet.spin*0.9f,VisualIdentity::SoulBase,1.0f);
     }
+    std::sort(translucentSouls.begin(),translucentSouls.begin()+translucentSoulCount,[](const auto& a,const auto& b){return a.distanceSquared>b.distanceSquared;});
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
+    // Draw one camera-facing surface of each convex shell. With culling
+    // disabled, several cube faces compound alpha and produce false opacity.
+    glEnable(GL_CULL_FACE); glCullFace(GL_BACK);
+    // Baked environment reflection on one glass surface, using the existing
+    // fixed-function sphere-map coordinates. No extra interior geometry.
+    glPushAttrib(GL_ENABLE_BIT|GL_TEXTURE_BIT|GL_CURRENT_BIT);
+    glDisable(GL_LIGHTING);
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D,soulGlassTexture_);
+    glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);
+    glTexGeni(GL_S,GL_TEXTURE_GEN_MODE,GL_SPHERE_MAP);
+    glTexGeni(GL_T,GL_TEXTURE_GEN_MODE,GL_SPHERE_MAP);
+    glEnable(GL_TEXTURE_GEN_S);glEnable(GL_TEXTURE_GEN_T);
+    for(int i=0;i<translucentSoulCount;++i){
+        const auto& soul=translucentSouls[i];
+        glPushMatrix();
+        glTranslatef(soul.center.x,soul.center.y,soul.center.z);
+        glRotatef(soul.yaw*180.0f/PI,0,1,0);
+        glRotatef(soul.pitch*180.0f/PI,1,0,0);
+        glRotatef(soul.roll*180.0f/PI,0,0,1);
+        glScalef(soul.scale.x,soul.scale.y,soul.scale.z);
+        // Reflections already contain their light response; do not grade
+        // them a second time as if they were a diffuse painted surface.
+        glColor4f(.82f+.18f*soul.color.r,.90f+.10f*soul.color.g,
+                  .88f+.12f*soul.color.b,soul.opacity);
+        glCallList(soulGlassModelList_);
+        glPopMatrix();
+    }
+    glPopAttrib();
+    glDisable(GL_CULL_FACE); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
     for(const auto& flower:state.flowers) if(flower.active){
         for(int offset=-ROOM_VISUAL_HORIZON;offset<=ROOM_VISUAL_HORIZON;++offset){
             const Vec3 center{flower.pos.x,flower.pos.y,flower.pos.z+static_cast<float>(state.topology.currentTileIndex+offset)*ROOM_DEPTH};

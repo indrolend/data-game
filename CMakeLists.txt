@@ -382,6 +382,7 @@ target_include_directories(ModelDataTest PRIVATE "${DB_GAME_ROOT}")
 target_compile_features(ModelDataTest PRIVATE cxx_std_17)
 target_compile_definitions(ModelDataTest PRIVATE
     DB_PHONE_MODEL_PATH="${CMAKE_CURRENT_SOURCE_DIR}/models/phone.dbmesh"
+    DB_SOUL_GLASS_MODEL_PATH="${CMAKE_CURRENT_SOURCE_DIR}/models/soul-glass.dbmesh"
     DB_CITY_WALL_WINDOW_MODEL_PATH="${CMAKE_CURRENT_SOURCE_DIR}/models/environment/city/wall-window-bay.dbmesh"
     DB_CITY_WALL_DOOR_MODEL_PATH="${CMAKE_CURRENT_SOURCE_DIR}/models/environment/city/wall-door-bay.dbmesh"
     DB_CITY_WALL_CORNER_MODEL_PATH="${CMAKE_CURRENT_SOURCE_DIR}/models/environment/city/wall-corner.dbmesh"

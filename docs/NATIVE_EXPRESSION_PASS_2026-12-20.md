@@ -71,3 +71,19 @@ Remaining: full authored phone view sweep and perceptual evaluation,
 goal/goalpost optical composition, CRT playback/donation clips, digital blood
 grammar, continuous datamosh/printing capture, environmental lighting passes,
 crowd p95/p99 and human playability review. No gameplay economy changes.
+
+## Material-first revision
+
+The later material pass replaces the aperture experiment with the prepared
+glass material and single convex chamfered mesh. Seven photographic materials
+and the new plaster map are prepared offline with filtered mip chains. See
+models/materials/README.md for the regeneration command and map provenance.
+
+Final lifecycle manifests still match the original byte-for-byte. The vertical
+slice and 90-frame cinematic capture both succeed. All 63 native tests pass
+(6.54 seconds). One ten-cycle render stress sample on the same Windows host
+measured early/late capture averages of 6.288/7.202 ms, versus 6.426/7.323 ms
+for the earlier original-soul arm; this is a single-run comparison.
+Local screenshots, animation and receipts: artifacts/native-expression/material-final/.
+The ordinary renderer receives the prepared materials; optional PBR retains
+its original maps to avoid applying AO twice.

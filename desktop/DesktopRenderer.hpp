@@ -107,6 +107,9 @@ private:
     mutable unsigned int tvScreenTexture_ = 0;
     mutable unsigned int phoneDisplayTexture_ = 0;
     mutable unsigned int fieldGrassTexture_ = 0;
+    mutable unsigned int soulGlassTexture_ = 0;
+    mutable unsigned int plasterTexture_ = 0;
+    unsigned int soulGlassModelList_ = 0;
     mutable unsigned int citySurfaceTexture_ = 0;
     mutable unsigned int barkTexture_ = 0;
     mutable unsigned int stoneTexture_ = 0;
