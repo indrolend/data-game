@@ -71,13 +71,19 @@ int main(){
 
     StaticModelData phone;
     require(phone.load(DB_PHONE_MODEL_PATH),"phone model failed to load");
+    require(phone.vertices.size()==11820u*3u,"phone geometry count changed");
+    require(phone.normals.size()==phone.vertices.size(),"phone normal count mismatch");
     int valid=0,rejected=0;
-    for(std::size_t i=0;i+8<phone.normals.size();i+=9){
-        const float lengthSquared=phone.normals[i]*phone.normals[i]+phone.normals[i+1]*phone.normals[i+1]+phone.normals[i+2]*phone.normals[i+2];
-        if(lengthSquared>0.5f)++valid;else ++rejected;
+    for(std::size_t i=0;i+2<phone.normals.size();i+=3){
+        const float x=phone.normals[i];
+        const float y=phone.normals[i+1];
+        const float z=phone.normals[i+2];
+        const float lengthSquared=x*x+y*y+z*z;
+        if(lengthSquared>0.99f&&lengthSquared<1.01f)++valid;
+        else ++rejected;
     }
-    require(valid==3924,"phone valid normal count changed");
-    require(rejected==16,"phone rejected normal count changed");
+    require(valid==11820,"phone authored normals invalid");
+    require(rejected==0,"phone contains rejected authored normals");
     validateNormalizedArchitecturalMesh(DB_CITY_WALL_WINDOW_MODEL_PATH,8000);
     validateNormalizedArchitecturalMesh(DB_CITY_WALL_DOOR_MODEL_PATH,6000);
     validateCityCorner();

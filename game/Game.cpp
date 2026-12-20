@@ -1905,7 +1905,6 @@ void Game::updateInputActions(float dt) {
     state_.camera.yaw -= input.lookDeltaX * 0.003f;
     state_.camera.pitch = clampf(state_.camera.pitch - input.lookDeltaY * 0.003f, -DB_PI * 0.48f, DB_PI * 0.48f);
     input.lookDeltaX = input.lookDeltaY = 0.0f;
-    if(state_.player.inSecretRoom){input.jumpPressed=false;input.meleePressed=false;input.shootPressed=false;input.cameraTogglePressed=false;return;}
     MeleeVisualState& action=state_.meleeVisual;
     const bool lungeOwned=action.airLungeLandingPending;
     if(input.jumpPressed&&state_.player.ledgeHanging){
@@ -1973,6 +1972,13 @@ float Game::getPlayerCeilingLimit() const {
 
 WorldSupportSample Game::getWorldSupport(float x,float z,float radius) const {
     WorldSupportSample support{};
+    if(state_.player.inSecretRoom){
+        support.available=x>=36.7f && x<=44.1f &&
+                          z>=-3.2f && z<=3.2f;
+        if(!support.available)
+            support.height=-std::numeric_limits<float>::infinity();
+        return support;
+    }
     const float localZ = wrapZ(z);
     for (int i = 0; i < state_.roomColliderCount; ++i) {
         const RoomCollider& c = state_.roomColliders[i];
@@ -2511,7 +2517,6 @@ void Game::updatePlayer(float dt) {
     InputState& input = state_.input;
     if(!p.alive){p.vel={};p.jumpVel=0.0f;return;}
     if(p.downed){p.vel={};p.jumpVel=0.0f;p.grounded=true;p.pos.y=GROUND_Y+PHONE_BODY_DEPTH*0.5f;state_.vacuum=VacuumState{};state_.meleeVisual=MeleeVisualState{};return;}
-    if(p.inSecretRoom){const float forwardAxis=(input.forward?1.0f:0.0f)-(input.back?1.0f:0.0f)+input.touchMoveZ,strafeAxis=(input.right?1.0f:0.0f)-(input.left?1.0f:0.0f)+input.touchMoveX;Vec3 motion=cameraForwardFlat()*forwardAxis+cameraRightFlat()*strafeAxis;if(lengthSq(motion)>1)motion=normalized(motion);p.pos+=motion*(2.85f*dt);p.pos.x=clampf(p.pos.x,37.35f,43.55f);p.pos.z=clampf(p.pos.z,-2.45f,2.45f);p.pos.y=GROUND_Y+PHONE_BODY_HEIGHT*0.5f;p.vel=motion*2.85f;p.jumpVel=0;p.grounded=true;p.targetYaw=state_.camera.yaw;p.yaw=state_.camera.yaw;updatePhoneGait(dt,false);updatePhoneActionPose(dt,false,forwardAxis,strafeAxis);state_.debug.supportY=p.pos.y;state_.debug.localZ=wrapZ(p.pos.z);state_.debug.horizontalSpeed=horizontalLength(p.vel);state_.debug.cameraYaw=state_.camera.yaw;state_.debug.cameraPitch=state_.camera.pitch;state_.debug.cameraMode=state_.camera.firstPerson?1:0;state_.debug.phoneYaw=state_.phonePose.yaw;state_.debug.phonePitch=state_.phonePose.pitch;state_.debug.phoneRoll=state_.phonePose.roll;state_.debug.phoneLift=state_.phonePose.lift;state_.debug.phoneForward=state_.phonePose.forward;state_.debug.phoneSide=state_.phonePose.side;return;}
     const float previousX = p.pos.x;
     const float previousZ = p.pos.z;
     if (p.jumpBufferTimer > 0) p.jumpBufferTimer = std::max(0.0f, p.jumpBufferTimer - dt);
@@ -2618,9 +2623,11 @@ void Game::updatePlayer(float dt) {
     }
     if (p.grounded && p.jumpBufferTimer > 0) startGroundJump();
     p.pos += p.vel * dt;
-    resolvePlayerObstacleCollisions(previousX,previousZ);
-    resolveDoorwayCollisions(previousX,previousZ);
-    if(simulationPlayerId_==0) updateRoomTopology(previousZ, p.pos.z);
+    if(!p.inSecretRoom){
+        resolvePlayerObstacleCollisions(previousX,previousZ);
+        resolveDoorwayCollisions(previousX,previousZ);
+        if(simulationPlayerId_==0) updateRoomTopology(previousZ,p.pos.z);
+    }
     if (p.pos.y > getPlayerCeilingLimit()) { p.pos.y = getPlayerCeilingLimit(); if (p.jumpVel > 0) p.jumpVel = 0; }
     const bool caughtLedge=tryBeginLedgeHang();
     const WorldSupportSample supportAfterSample=getPlayerSupport(p.pos.x,p.pos.z);
@@ -2634,12 +2641,18 @@ void Game::updatePlayer(float dt) {
         if(lunge.airLungeLandingPending)finishAirLungeLanding(impactSpeed);
         else beginLandingSkid(impactSpeed);
     }
-    if(!isFieldIslandActive()){
+    if(!p.inSecretRoom&&!isFieldIslandActive()){
         const float minX = -ROOM_WIDTH * 0.5f + 1.1f, maxX = ROOM_WIDTH * 0.5f - 1.1f;
         if (p.pos.x < minX) { p.pos.x = minX; if (p.vel.x < 0) p.vel.x = 0; p.vel.z *= WALL_SLIDE_RETENTION; }
         else if (p.pos.x > maxX) { p.pos.x = maxX; if (p.vel.x > 0) p.vel.x = 0; p.vel.z *= WALL_SLIDE_RETENTION; }
     }
-    if(isFieldIslandActive()&&p.pos.y<field_island::AbyssRecoveryY)recoverPlayerFromAbyss();
+    if(p.inSecretRoom&&p.pos.y<field_island::AbyssRecoveryY){
+        p.pos={38.95f,GROUND_Y+PHONE_BODY_HEIGHT*0.5f,0};
+        p.vel={};
+        p.jumpVel=0;
+        p.grounded=true;
+    }else if(isFieldIslandActive()&&p.pos.y<field_island::AbyssRecoveryY)
+        recoverPlayerFromAbyss();
     const bool activeSkid=p.grounded&&lunge.landingRecovery>0.0f&&horizontalLength(p.vel)>SKID_MIN_HORIZONTAL_SPEED;
     if(activeSkid&&(state_.frame%3)==0){
         const Vec3 travel=p.vel*(1.0f/std::max(0.001f,horizontalLength(p.vel)));
@@ -3088,7 +3101,8 @@ void Game::constrainThirdPersonCamera(Vec3& desired, const Vec3& lookBase) const
         desired = start + worldSegment * safeT;
     }
 
-    desired.x = clampf(desired.x, -ROOM_WIDTH * 0.5f + CAMERA_COLLISION_RADIUS, ROOM_WIDTH * 0.5f - CAMERA_COLLISION_RADIUS);
+    if(!state_.player.inSecretRoom)
+        desired.x = clampf(desired.x, -ROOM_WIDTH * 0.5f + CAMERA_COLLISION_RADIUS, ROOM_WIDTH * 0.5f - CAMERA_COLLISION_RADIUS);
     const float desiredTileOriginZ = getRoomTileOriginZ(getRoomTileIndex(desired.z));
     const float desiredLocalZ = wrapZ(desired.z);
     const bool nearDoorSeam = std::abs(std::abs(desiredLocalZ) - ROOM_DEPTH * 0.5f) < CAMERA_COLLISION_RADIUS * 2.8f;
@@ -3114,27 +3128,6 @@ void Game::updateCamera(float dt) {
     const float baseFov=camera.firstPerson?(mobile?60.0f:64.0f):(mobile?56.0f:60.0f);
     const float targetFov=baseFov+motionFov*(mobile?0.72f:1.0f);
     if(dt>0.0f)camera.verticalFovDegrees+=(targetFov-camera.verticalFovDegrees)*(1.0f-std::exp(-6.0f*dt));else camera.verticalFovDegrees=targetFov;
-    if (player.inSecretRoom) {
-        camera.spectatedPlayerId = -1;
-        camera.firstPerson = false;
-        const Vec3 desired{37.18f, 1.34f, 0.0f};
-        const Vec3 desiredTarget{41.16f, 0.62f, 0.0f};
-        const float desiredFov = mobile ? 56.0f : 53.0f;
-        if (dt > 0.0f) {
-            const float response = 1.0f - std::exp(-8.5f * dt);
-            camera.pos += (desired - camera.pos) * response;
-            camera.lookTarget += (desiredTarget - camera.lookTarget) * response;
-            camera.verticalFovDegrees += (desiredFov - camera.verticalFovDegrees) * response;
-        } else {
-            camera.pos = desired;
-            camera.lookTarget = desiredTarget;
-            camera.verticalFovDegrees = desiredFov;
-        }
-        camera.yaw = -DB_PI * 0.5f;
-        camera.pitch = -0.08f;
-        camera.forward = normalized(camera.lookTarget - camera.pos);
-        return;
-    }
     if(state_.attractMode){
         const float action=state_.meleeVisual.visualTimer>0.0f||state_.vacuum.active?1.0f:0.0f;
         const float travelSpeed=horizontalLength(player.vel);
@@ -3651,6 +3644,7 @@ void Game::finishAirLungeLanding(float impactSpeed){
     if(pairSynergyTier(UpgradeTrack::Lunge,UpgradeTrack::Attack)>0)state_.progression.run.impactGuardTimer=std::max(state_.progression.run.impactGuardTimer,IMPACT_GUARD_SECONDS*0.65f);
 }
 void Game::shootStoredSoul() {
+    if (state_.player.inSecretRoom) return;
     if (state_.player.souls <= 0) return;
     for (auto& pending : state_.pendingShots) if (!pending.active) {
         if (!spendBattery(BATTERY_SHOOT_COST,BatteryReason::Shoot)) return;

@@ -96,7 +96,7 @@ struct ExperimentalPbr {
     struct Material {
         GLuint albedo=0,normal=0,orm=0;
     };
-    Material additional[4];
+    Material additional[5];
 
     GLint enabledLights=-1;
     bool attempted=false;
@@ -559,6 +559,9 @@ Quat quaternionFromEulerXYZ(float x,float y,float z) {
     return {s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3+s1*s2*c3,c1*c2*c3-s1*s2*s3};
 }
 
+static unsigned int televisionModelList=0;
+static unsigned int televisionTexture=0;
+
 unsigned int compileStaticModel(const StaticModelData& model, bool shadow = false, bool inheritColor = false) {
     if (!model.valid()) return 0;
     const GLuint list=glGenLists(1);
@@ -585,7 +588,19 @@ unsigned int compileStaticModel(const StaticModelData& model, bool shadow = fals
             if(validStoredNormal)normal=normal*(1.0f/std::sqrt(lengthSq(normal)));
             else triangle_geometry::faceNormal(va,vb,vc,normal);
             glNormal3f(normal.x,normal.y,normal.z);
-            glVertex3f(va.x,va.y,va.z); glVertex3f(vb.x,vb.y,vb.z); glVertex3f(vc.x,vc.y,vc.z);
+            if(model.uvs.size()==model.vertices.size()/3u*2u){
+                for(std::uint32_t j=i;j<i+3;++j){
+                    const std::size_t p=static_cast<std::size_t>(j)*3u;
+                    const std::size_t uv=static_cast<std::size_t>(j)*2u;
+                    glNormal3f(model.normals[p],model.normals[p+1],model.normals[p+2]);
+                    glTexCoord2f(model.uvs[uv],model.uvs[uv+1]);
+                    glVertex3f(model.vertices[p],model.vertices[p+1],model.vertices[p+2]);
+                }
+            }else{
+                glVertex3f(va.x,va.y,va.z);
+                glVertex3f(vb.x,vb.y,vb.z);
+                glVertex3f(vc.x,vc.y,vc.z);
+            }
         }
         glEnd();
         if(translucent){glDepthMask(GL_TRUE);glDisable(GL_BLEND);}
@@ -699,6 +714,17 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
 
         std::printf("PBR_ASSETS tile=%d metal=%d\n",a&&b,c&&d);
     }
+    StaticModelData television;
+    televisionModelList=television.load((root/"television.dbmesh").string())
+        ?compileStaticModel(television):0;
+    auto& tvMaterial=pbr.additional[4];
+    const bool tvAlbedoLoaded=loadPhotoMaterial(materialRoot/"photo-tv.rgb",televisionTexture);
+    tvMaterial.albedo=televisionTexture;
+    const bool tvNormalLoaded=loadPhotoMaterial(materialRoot/"photo-tv-normal.rgb",tvMaterial.normal);
+    const bool tvOrmLoaded=loadPhotoMaterial(materialRoot/"photo-tv-orm.rgb",tvMaterial.orm);
+    std::printf("TV_ASSET mesh=%d albedo=%d normal=%d orm=%d\n",
+        televisionModelList!=0,tvAlbedoLoaded,tvNormalLoaded,tvOrmLoaded);
+
     StaticModelData phone;
     StaticModelData commonTree,twistedTree,deadTree,pineTree,cityWindowBay,cityWindowBaySmall,cityDoorBay,cityDoorWindowBay,cityCornice;
     StaticModelData cityWallWindowBay,cityWallDoorBay,cityWallCorner,cityCrown;
@@ -722,6 +748,10 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root) {
     const auto require=[&](bool loaded,const char* relative){
         if(!loaded){std::fprintf(stderr,"Required asset failed: %s\n",(root/relative).string().c_str());valid=false;}
     };
+    require(televisionModelList,"television.dbmesh");
+    require(tvAlbedoLoaded,"materials/photo-tv.rgb");
+    require(tvNormalLoaded,"materials/photo-tv-normal.rgb");
+    require(tvOrmLoaded,"materials/photo-tv-orm.rgb");
     require(phoneModelList_ && phoneShadowList_,"phone.dbmesh");
     require(humanLoaded,"human.dbhuman");
     require(menuRegularLoaded,"../fonts/SourceSans3-Regular.ttf");
@@ -926,7 +956,7 @@ float cpuStencilTextWidth(const std::string& text, float px) {
 }
 
 void cpuStencilText(CpuCanvas& canvas,const std::string& text,float x,float baseline,float px,
-                    float r,float g,float b,float a,float age,bool centered=false,bool fluctuate=false,bool rainbow=false,float pressAge=-1.0f) {
+                    float r,float g,float b,float a,float age,bool centered=false,bool fluctuate=false,bool rainbow=false,float pressAge=-1.0f,float agitation=0.0f) {
     const MenuFontAtlas& font=cpuMenuFont(true);if(!font.cpuReady||text.empty())return;
     float pen=centered?x-cpuStencilTextWidth(text,px)*0.5f:x;
     const float scale=stbtt_ScaleForPixelHeight(&font.info,px);
@@ -949,20 +979,20 @@ void cpuStencilText(CpuCanvas& canvas,const std::string& text,float x,float base
         const float jitterX=(static_cast<float>((seed>>4)&7u)-3.5f)*0.12f,jitterY=(static_cast<float>((seed>>9)&7u)-3.5f)*0.11f;
 
         const MenuFontAtlas& glyphFont=fluctuate
-            ? fluctuatingMenuFont(seed,epoch,40)
+            ? fluctuatingMenuFont(seed,epoch/5,8)
             : rainbow ? fluctuatingMenuFont(seed,epoch/5,15) : font;
         float motionX=0.0f,motionY=0.0f;
         if(fluctuate||rainbow){
             const double delay=2.0*double(seed&65535u)/65535.0;
-            const double period=fluctuate?0.5:2.5;
-            const double wavePeriod=fluctuate?1.0:3.0;
+            const double period=2.5;
+            const double wavePeriod=4.0;
             const double t=std::fmod(seconds+delay,period)/period*4.0;
             const int segment=static_cast<int>(t);
             float u=static_cast<float>(t-segment);
             u=u*u*(3.0f-2.0f*u);
             constexpr float xs[]={0.0f,0.4f,-0.4f,0.3f,0.0f};
             constexpr float ys[]={0.0f,-0.4f,0.4f,0.3f,0.0f};
-            const float unit=px/16.0f;
+            const float unit=px/16.0f*(fluctuate?(0.18f+0.82f*clampf(agitation,0.0f,1.0f)):1.0f);
             motionX=(xs[segment]+(xs[segment+1]-xs[segment])*u)*unit;
             motionY=(ys[segment]+(ys[segment+1]-ys[segment])*u)*unit;
             const double phase=(seconds-double(i)*0.08)/wavePeriod;
@@ -970,12 +1000,12 @@ void cpuStencilText(CpuCanvas& canvas,const std::string& text,float x,float base
                 (1.0f-static_cast<float>(std::cos(phase*6.28318530718)));
         }
         float expansion=1.0f;
-        const bool pressed=pressAge>=0.0f;
+        const bool pressed=pressAge>=0.0f&&pressAge<0.6f;
         if(pressed){
             const float t=clampf(pressAge/0.6f,0.0f,1.0f);
             const float segment=t<0.5f?t*2.0f:(t-0.5f)*2.0f;
             const float u=segment*segment*(3.0f-2.0f*segment);
-            expansion=t<0.5f?1.0f+0.8f*u:1.8f-0.5f*u;
+            expansion=t<0.5f?1.0f+0.8f*u:1.8f-0.8f*u;
             const float burst=t<0.5f?u:1.0f-u;
             const float angle=6.2831853f*static_cast<float>(i)/
                 static_cast<float>(text.size())+
@@ -1003,7 +1033,7 @@ void cpuStencilText(CpuCanvas& canvas,const std::string& text,float x,float base
                 const int sx=std::min(bw-1,static_cast<int>(static_cast<float>(dx)/1.0f));unsigned char ink=bitmap[yy*bw+sx];
                 const float alpha=static_cast<float>(ink)/255.0f*a*reveal;if(alpha<=0.01f)continue;
                 const int ox=static_cast<int>(std::floor(pen+motionX-(expansion-1.0f)*advance*scale*0.5f+static_cast<float>(xoff)*1.0f+static_cast<float>(dx)+jitterX*(1.0f-reveal)+travel)),oy=static_cast<int>(std::floor(baseline+motionY+(expansion-1.0f)*px*0.35f+static_cast<float>(yoff+yy)+jitterY*(1.0f-reveal)));if(ox<0||ox>=canvas.w||oy<0||oy>=canvas.h)continue;
-                const int at=(oy*canvas.w+ox)*4;canvas.pixels[at]=static_cast<unsigned char>(canvas.pixels[at]*(1-alpha)+gr*255*alpha);canvas.pixels[at+1]=static_cast<unsigned char>(canvas.pixels[at+1]*(1-alpha)+gg*255*alpha);canvas.pixels[at+2]=static_cast<unsigned char>(canvas.pixels[at+2]*(1-alpha)+gb*255*alpha);canvas.pixels[at+3]=255;
+                const int at=(oy*canvas.w+ox)*4;canvas.pixels[at]=static_cast<unsigned char>(canvas.pixels[at]*(1-alpha)+gr*255*alpha);canvas.pixels[at+1]=static_cast<unsigned char>(canvas.pixels[at+1]*(1-alpha)+gg*255*alpha);canvas.pixels[at+2]=static_cast<unsigned char>(canvas.pixels[at+2]*(1-alpha)+gb*255*alpha);canvas.pixels[at+3]=static_cast<unsigned char>(canvas.pixels[at+3]*(1-alpha)+255.0f*alpha);
             }
             stbtt_FreeBitmap(bitmap,nullptr);
             if((seed&3u)!=0u&&reveal>0.0f&&reveal<1.0f){const float fleck=std::max(1.0f,px*0.025f);cpuRect(canvas,pen+jitterX+travel*1.7f,baseline-px*0.45f,fleck,fleck,r,g,b,a*0.28f);}
@@ -1490,11 +1520,11 @@ void renderPhoneDisplayPixels(const GameState& state, const DeveloperCodecState*
         const float alpha = selected ? 1.0f : 0.72f;
         if (row.kind == PhoneMenuRowKind::TwoColumn) {
             const VisualColor labelColor=emphasis==PhoneMenuEmphasis::Destructive?VisualIdentity::Copper:VisualColor{selected?1.0f:0.70f,selected?1.0f:0.88f,1.0f};
-            cpuStencilText(canvas,row.label,row.labelX,row.baselineY,row.fontPx,labelColor.r,labelColor.g,labelColor.b,alpha,stencilAge,false,selected&&!upgradeUnavailable,false,pressAge);
+            cpuStencilText(canvas,row.label,row.labelX,row.baselineY,row.fontPx,labelColor.r,labelColor.g,labelColor.b,alpha,stencilAge,false,selected&&!upgradeUnavailable,false,pressAge,response);
             const float valueWidth=cpuStencilTextWidth(row.value,row.fontPx);
             const float valueLeft=row.valueRightX-valueWidth;
             const VisualColor valueColor=upgradeUnavailable?VisualIdentity::MetallicTeal:(selected?channelAccent:VisualIdentity::MetallicTeal);
-            cpuStencilText(canvas,row.value,valueLeft,row.baselineY,row.fontPx,valueColor.r,valueColor.g,valueColor.b,upgradeUnavailable?0.48f:(selected?0.98f:0.78f),stencilAge,false,selected&&!upgradeUnavailable,state.upgradeMenu.active&&!upgradeUnavailable,pressAge);
+            cpuStencilText(canvas,row.value,valueLeft,row.baselineY,row.fontPx,valueColor.r,valueColor.g,valueColor.b,upgradeUnavailable?0.48f:(selected?0.98f:0.78f),stencilAge,false,selected&&!upgradeUnavailable,state.upgradeMenu.active&&!upgradeUnavailable,pressAge,response);
             const float amount=phoneMenuVisualAmount(row.action,state.localSettings);
             if(amount>=0.0f&&row.horizontal==PhoneMenuHorizontal::Adjust){
                 const float trackW=150.0f,trackH=5.0f;
@@ -1509,7 +1539,7 @@ void renderPhoneDisplayPixels(const GameState& state, const DeveloperCodecState*
             const bool centered=(codec&&codec->open)||(state.dead&&row.action==PhoneMenuAction::Restart);
             const VisualColor actionColor=emphasis==PhoneMenuEmphasis::Destructive?VisualIdentity::Copper:
                 (selected&&emphasis==PhoneMenuEmphasis::Primary?VisualIdentity::AcidChartreuse:VisualColor{selected?1.0f:0.70f,selected?1.0f:0.88f,1.0f});
-            cpuStencilText(canvas,row.label,centered?layout.logicalW*0.5f:row.labelX,row.baselineY,row.fontPx,actionColor.r,actionColor.g,actionColor.b,alpha,stencilAge,centered,selected&&!upgradeUnavailable,false,pressAge);
+            cpuStencilText(canvas,row.label,centered?layout.logicalW*0.5f:row.labelX,row.baselineY,row.fontPx,actionColor.r,actionColor.g,actionColor.b,alpha,stencilAge,centered,selected&&!upgradeUnavailable,false,pressAge,response);
         }
     }
     if (!layout.navigationHint.empty()) {
@@ -1644,48 +1674,59 @@ void DesktopRenderer::drawBox(const Vec3& p, const Vec3& s, const Quat& q, float
 
 void DesktopRenderer::drawSecretTvScreen(const GameState& state, float phoneProximity) const {
     if(!tvGifWall_.available())return;
-    if(!tvScreenTexture_)glGenTextures(1,&tvScreenTexture_);
-    const float fullness=clampf(static_cast<float>(state.secretTv.signal)/24.0f,0.0f,1.0f);
-    const float clarity=0.80f+0.20f*fullness;
-    const float proximityWash=phoneProximity*(1.0f-fullness);
-    const float flicker=1.0f-proximityWash*(0.035f+0.030f*std::sin(state.time*15.0f));
-    const float brokenDim=state.secretTv.broken?0.38f:1.0f;
-    unsigned char pixels[TvGifWall::Columns*TvGifWall::Rows*3]{};
-    for(int y=0;y<TvGifWall::Rows;++y)for(int x=0;x<TvGifWall::Columns;++x){
-        const auto color=tvGifWall_.sample(x,y,state.time,state.secretTv.signal);
-        const float slowBand=1.0f-proximityWash*0.045f*std::sin(state.time*2.3f+static_cast<float>(y)*0.75f);
-        const float gain=clampf(clarity*flicker*slowBand*brokenDim,0.0f,1.22f);
-        const std::size_t at=static_cast<std::size_t>((TvGifWall::Rows-1-y)*TvGifWall::Columns+x)*3u;
-        pixels[at+0]=static_cast<unsigned char>(clampf(color.r*gain,0.0f,1.0f)*255.0f);
-        pixels[at+1]=static_cast<unsigned char>(clampf(color.g*gain,0.0f,1.0f)*255.0f);
-        pixels[at+2]=static_cast<unsigned char>(clampf(color.b*gain,0.0f,1.0f)*255.0f);
-    }
-    glBindTexture(GL_TEXTURE_2D,tvScreenTexture_);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP);
-    glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,TvGifWall::Columns,TvGifWall::Rows,0,GL_RGB,GL_UNSIGNED_BYTE,pixels);
-    glDisable(GL_LIGHTING);glEnable(GL_TEXTURE_2D);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
-    glColor4f(1.0f,1.0f,1.0f,state.secretTv.broken?0.74f:0.98f);
-    constexpr float x=41.785f,cy=0.80f,cz=0.0f,halfY=0.455f,halfZ=0.655f;
+
+    constexpr float x=41.785f,cy=0.80f,cz=0.0f;
+    constexpr float halfY=0.455f,halfZ=0.655f;
+    constexpr float cellY=2*halfY/TvGifWall::Rows;
+    constexpr float cellZ=2*halfZ/TvGifWall::Columns;
+
+    const float fullness=clampf(state.secretTv.signal/24.0f,0.0f,1.0f);
+    const float magnetic=phoneProximity*(0.010f+0.018f*(1.0f-fullness));
+    const float clarity=0.62f+0.38f*fullness;
+
+    glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+
     glBegin(GL_QUADS);
     glNormal3f(-1,0,0);
-    glTexCoord2f(0,0);glVertex3f(x,cy-halfY,cz-halfZ);
-    glTexCoord2f(1,0);glVertex3f(x,cy-halfY,cz+halfZ);
-    glTexCoord2f(1,1);glVertex3f(x,cy+halfY,cz+halfZ);
-    glTexCoord2f(0,1);glVertex3f(x,cy+halfY,cz-halfZ);
+
+    for(int row=0;row<TvGifWall::Rows;++row){
+        for(int col=0;col<TvGifWall::Columns;++col){
+            const auto color=tvGifWall_.sample(col,row,state.time,state.secretTv.signal);
+            const float phase=state.time*5.1f+row*0.83f+col*0.29f;
+            const float yWarp=std::sin(phase)*magnetic;
+            const float zWarp=std::sin(phase*0.63f+row)*magnetic*1.6f;
+            const float flicker=1.0f-(1.0f-fullness)*phoneProximity*
+                (0.05f+0.05f*std::sin(state.time*17.0f+row));
+
+            if(state.secretTv.broken){
+                const float v=0.18f+0.16f*std::abs(
+                    std::sin(state.time*47.0f+state.secretTv.signal*1.7f));
+                glColor3f(v,v+0.035f,v+0.045f);
+            }else{
+                glColor3f(color.r*clarity*flicker,
+                          color.g*clarity*flicker,
+                          color.b*clarity*flicker);
+            }
+
+            const float y=cy-halfY+cellY*(row+0.5f)+yWarp;
+            const float z=cz-halfZ+cellZ*(col+0.5f)+zWarp;
+            const float y0=std::max(cy-halfY,y-cellY*0.52f);
+            const float y1=std::min(cy+halfY,y+cellY*0.52f);
+            const float z0=std::max(cz-halfZ,z-cellZ*0.52f);
+            const float z1=std::min(cz+halfZ,z+cellZ*0.52f);
+
+            glVertex3f(x,y0,z0);
+            glVertex3f(x,y0,z1);
+            glVertex3f(x,y1,z1);
+            glVertex3f(x,y1,z0);
+        }
+    }
     glEnd();
-    glDisable(GL_TEXTURE_2D);
-    const float sheen=0.10f+0.08f*std::sin(state.time*0.7f);
-    glColor4f(VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,0.08f+sheen*0.22f);
-    glBegin(GL_QUADS);
-    glVertex3f(x-0.002f,cy+halfY*0.82f,cz-halfZ);
-    glVertex3f(x-0.002f,cy+halfY*0.82f,cz+halfZ);
-    glVertex3f(x-0.002f,cy+halfY,cz+halfZ);
-    glVertex3f(x-0.002f,cy+halfY,cz-halfZ);
-    glEnd();
-    glDepthMask(GL_TRUE);glDisable(GL_BLEND);glDisable(GL_TEXTURE_2D);glEnable(GL_LIGHTING);
+    glPopAttrib();
 }
 
 void DesktopRenderer::drawPhoneDisplayTexture(const GameState& state, const DeveloperCodecState* codec) const {
@@ -3057,25 +3098,45 @@ void DesktopRenderer::drawHud(const GameState& state) const {
     if(state.dead){
         const float fade=clampf(state.cinematic.overlayFade,0.0f,1.0f);
         quad(0,0,static_cast<float>(width_),static_cast<float>(height_),0.0f,0.0f,0.0f,0.18f*fade);
-        const float awaken=clampf(state.cinematic.restartAwaken,0.0f,1.0f);
-        const float pulse=0.5f+0.5f*std::sin(state.time*1.5f);
-        const float titleScale=2.6f+awaken*0.35f;
-        const std::string again="Again?";
-        const std::string quit="Quit";
-        const float cx=width_*0.5f;
-        const float cy=height_*0.56f;
-        const auto drawDeathChoice=[&](const std::string& label,int choice,float y){
+        constexpr int canvasW=512,canvasH=192;
+        static std::vector<unsigned char> deathPixels(canvasW*canvasH*4);
+        static GLuint deathTexture=0;
+        CpuCanvas canvas{canvasW,canvasH,deathPixels};
+        cpuClear(canvas,0,0,0,0);
+
+        const auto drawDeathChoice=[&](const std::string& label,int choice,float baseline){
             const bool selected=state.cinematic.deathChoice==choice;
-            const float scale=choice==0?titleScale:1.55f;
-            const float tw=static_cast<float>(label.size())*6.0f*scale;
-            const float alpha=(selected?0.98f:0.54f)*fade;
-            if(selected){
-                quad(cx-tw*0.5f-24.0f,y+3.5f*scale,7.0f,7.0f,VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b,(0.78f+0.16f*pulse)*fade);
-            }
-            text(label,cx-tw*0.5f,y,scale,selected?1.0f:0.70f,selected?1.0f:0.88f,1.0f,alpha);
+            const float response=selected?clampf(state.cinematic.textInteraction,0.0f,1.0f):0.0f;
+            const float alpha=(selected?1.0f:0.54f)*fade;
+            cpuStencilText(canvas,label,canvasW*0.5f,baseline,42.0f,
+                selected?1.0f:0.70f,selected?1.0f:0.88f,1.0f,
+                alpha,1.0f,true,selected,false,-1.0f,response);
         };
-        drawDeathChoice(again,0,cy);
-        drawDeathChoice(quit,1,cy+58.0f);
+        drawDeathChoice("Again?",0,64.0f);
+        drawDeathChoice("Quit",1,136.0f);
+
+        if(!deathTexture)glGenTextures(1,&deathTexture);
+        glPushAttrib(GL_ENABLE_BIT|GL_TEXTURE_BIT|GL_COLOR_BUFFER_BIT|GL_CURRENT_BIT);
+        glEnable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+        glBindTexture(GL_TEXTURE_2D,deathTexture);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,canvasW,canvasH,0,
+            GL_RGBA,GL_UNSIGNED_BYTE,deathPixels.data());
+
+        const float w=canvasW*0.75f,h=canvasH*0.75f;
+        const float x=width_*0.5f-w*0.5f;
+        const float y=height_*0.56f-30.0f;
+        glColor4f(1,1,1,1);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0,0);glVertex2f(x,y);
+        glTexCoord2f(1,0);glVertex2f(x+w,y);
+        glTexCoord2f(1,1);glVertex2f(x+w,y+h);
+        glTexCoord2f(0,1);glVertex2f(x,y+h);
+        glEnd();
+        glPopAttrib();
         glMatrixMode(GL_MODELVIEW);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glDisable(GL_BLEND);glEnable(GL_DEPTH_TEST);glEnable(GL_LIGHTING);return;
     }
     if(state.cinematic.introActive||!state.started||pausedSolo){
@@ -3132,7 +3193,7 @@ void DesktopRenderer::drawHud(const GameState& state) const {
     {const float charge=clampf(state.player.battery/100.0f,0.0f,1.0f);const bool low=state.hud.lowBattery;const VisualColor chargeColor=low?VisualIdentity::Copper:VisualIdentity::ElectricCyan;const float w=220.0f,h=5.0f,x=(width_-w)*0.5f,y=22.0f;quad(x,y,w,h,VisualIdentity::DeepPlum.r,VisualIdentity::DeepPlum.g,VisualIdentity::DeepPlum.b,0.54f);quad(x,y,std::max(h,w*charge),h,chargeColor.r,chargeColor.g,chargeColor.b,low?0.96f:0.68f);if(state.roomClear||state.depositedSouls>0){const std::string objective=state.roomClear?"PATH OPEN":std::to_string(state.depositedSouls)+" / "+std::to_string(std::max(1,state.requiredSouls));const float s=1.0f;text(objective,width_-22.0f-objective.size()*6.0f*s,height_-35.0f,s,state.roomClear?VisualIdentity::AcidChartreuse.r:VisualIdentity::ElectricCyan.r,state.roomClear?VisualIdentity::AcidChartreuse.g:VisualIdentity::ElectricCyan.g,state.roomClear?VisualIdentity::AcidChartreuse.b:VisualIdentity::ElectricCyan.b,0.74f);}}
     if(std::max(state.hud.headshotPulse,state.hud.criticalHitPulse)>0.001f){const float charge=clampf(state.hud.headshotKillCharge,0,1),pulse=std::max(state.hud.headshotPulse,state.hud.criticalHitPulse),eased=pulse*pulse,w=static_cast<float>(width_),h=static_cast<float>(height_),breath=0.5f+0.5f*std::sin(state.time*2.4f),mist=12.0f+charge*9.0f+state.hud.perfectPulse*4.0f;const Vec3 magenta{VisualIdentity::ElectricMagenta.r,VisualIdentity::ElectricMagenta.g,VisualIdentity::ElectricMagenta.b};const Vec3 violet{0.58f,0.34f,0.92f};const Vec3 cyan{VisualIdentity::ElectricCyan.r,VisualIdentity::ElectricCyan.g,VisualIdentity::ElectricCyan.b};const Vec3 core=mix3(violet,magenta,0.72f),accent=mix3(cyan,magenta,0.46f);const float veil=eased*(0.035f+charge*0.070f),wisp=pulse*(0.075f+charge*0.105f),spark=pulse*(0.10f+charge*0.14f);quad(0,0,w,mist,core.x,core.y,core.z,veil);quad(0,h-mist,w,mist,accent.x,accent.y,accent.z,veil);quad(0,0,mist,h,accent.x,accent.y,accent.z,veil*0.90f);quad(w-mist,0,mist,h,core.x,core.y,core.z,veil*0.90f);for(int i=0;i<3;++i){const float phase=state.time*(0.55f+i*0.17f)+i*2.1f,drift=0.5f+0.5f*std::sin(phase),len=w*(0.22f+0.10f*i+0.08f*breath),thick=1.2f+i*1.1f+charge*1.4f,alpha=wisp*(0.72f-0.14f*i),x=clampf(drift*(w+len)-len,0.0f,w-len);const Vec3 c=i==1?accent:core;quad(x,2.0f+i*4.0f,len,thick,c.x,c.y,c.z,alpha);quad(w-x-len,h-3.0f-i*4.4f,len,thick,c.x,c.y,c.z,alpha*0.82f);const float y=clampf((0.5f+0.5f*std::sin(phase*0.81f+1.7f))*(h+len)-len,0.0f,h-len);quad(2.0f+i*4.0f,y,thick,len,c.x,c.y,c.z,alpha*0.70f);quad(w-3.0f-i*4.4f,h-y-len,thick,len,c.x,c.y,c.z,alpha*0.64f);}const float corner=clampf(std::min(w,h)*0.10f,34.0f,84.0f);quad(0,0,corner,2.0f,core.x,core.y,core.z,spark);quad(0,0,2.0f,corner,accent.x,accent.y,accent.z,spark*0.85f);quad(w-corner,h-2.0f,corner,2.0f,accent.x,accent.y,accent.z,spark*0.75f);quad(w-2.0f,h-corner,2.0f,corner,core.x,core.y,core.z,spark*0.65f);}
 
-    if(!std::getenv("DB_SPATIAL_TEXT")&&state.hud.energyTicker[0]&&state.time<state.hud.energyTickerUntil){const std::string ticker=state.hud.energyTicker.data();const float scale=1.35f,tw=ticker.size()*6*scale,pw=std::max(118.0f,tw+16.0f),px=(width_-pw)*0.5f;const int type=state.hud.energyTickerType;const VisualColor tickerColor=type==1?VisualIdentity::Copper:(type==0?VisualIdentity::SignalGreen:VisualIdentity::ElectricCyan);quad(px,72,pw,18,0,0,0,0.54f);quad(px,72,pw,1,tickerColor.r,tickerColor.g,tickerColor.b,0.72f);text(ticker,(width_-tw)*0.5f,77,scale,tickerColor.r,tickerColor.g,tickerColor.b);}
+    if(false&&state.hud.energyTicker[0]&&state.time<state.hud.energyTickerUntil){const std::string ticker=state.hud.energyTicker.data();const float scale=1.35f,tw=ticker.size()*6*scale,pw=std::max(118.0f,tw+16.0f),px=(width_-pw)*0.5f;const int type=state.hud.energyTickerType;const VisualColor tickerColor=type==1?VisualIdentity::Copper:(type==0?VisualIdentity::SignalGreen:VisualIdentity::ElectricCyan);quad(px,72,pw,18,0,0,0,0.54f);quad(px,72,pw,1,tickerColor.r,tickerColor.g,tickerColor.b,0.72f);text(ticker,(width_-tw)*0.5f,77,scale,tickerColor.r,tickerColor.g,tickerColor.b);}
     if(state.player.grabbedByTarget>=0){const std::string hint="WIGGLE  A  D";const float s=1.7f;text(hint,(width_-hint.size()*6*s)*0.5f,height_*0.69f,s,1.0f,0.82f,0.68f,0.94f);}
     if(state.player.downed){const std::string hint="SIGNAL DOWN  "+std::to_string(static_cast<int>(std::ceil(state.player.bleedoutTimer)));const float s=1.8f;text(hint,(width_-hint.size()*6*s)*0.5f,height_*0.55f,s,1.0f,0.48f,0.42f,0.96f);}
     if(state.player.inSecretRoom){const std::string hint=state.secretTv.broken?"NO SIGNAL":"SIGNAL "+std::to_string(state.secretTv.signal)+"   SHOOT TO DONATE";const float s=1.35f;text(hint,(width_-hint.size()*6*s)*0.5f,54,s,0.72f,0.94f,0.96f,0.88f);}
@@ -3511,11 +3572,17 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         glDepthMask(GL_TRUE);glDisable(GL_BLEND);
     }
     if(state.player.inSecretRoom){
-        drawBox({40.4f,-0.04f,0},{7.4f,0.08f,6.4f},0,0,0,VisualIdentity::SecretFloor.r,VisualIdentity::SecretFloor.g,VisualIdentity::SecretFloor.b);
-        drawBox({36.7f,2.4f,0},{0.12f,4.8f,6.4f},0,0,0,VisualIdentity::SecretWall.r,VisualIdentity::SecretWall.g,VisualIdentity::SecretWall.b);
-        drawBox({40.4f,2.4f,-3.2f},{7.4f,4.8f,0.12f},0,0,0,VisualIdentity::SecretWall.r,VisualIdentity::SecretWall.g,VisualIdentity::SecretWall.b);
-        drawBox({40.4f,2.4f,3.2f},{7.4f,4.8f,0.12f},0,0,0,VisualIdentity::SecretWall.r,VisualIdentity::SecretWall.g,VisualIdentity::SecretWall.b);
-        drawBox({42.25f,0.70f,0},{1.75f,1.35f,0.82f},0,-1.5708f,0,VisualIdentity::SecretBlack.r,VisualIdentity::SecretBlack.g,VisualIdentity::SecretBlack.b);
+        drawBox({40.4f,-0.65f,0},{7.4f,1.30f,6.4f},0,0,0,VisualIdentity::SecretFloor.r,VisualIdentity::SecretFloor.g,VisualIdentity::SecretFloor.b);
+        glPushAttrib(GL_ENABLE_BIT|GL_TEXTURE_BIT|GL_CURRENT_BIT);
+        glEnable(GL_TEXTURE_2D);
+        glDisable(GL_CULL_FACE);
+        glBindTexture(GL_TEXTURE_2D,televisionTexture);
+        const bool tvPbr=beginPbr(televisionTexture);
+        drawStaticModel(televisionModelList,
+            {42.36f,0.0f,0.0f},{1.35f,1.35f,1.35f},
+            quaternionFromEulerXYZ(0,-1.5707963f,0));
+        endPbr(tvPbr);
+        glPopAttrib();
         float phoneProximity=0.0f;const Vec3 tvPosition{41.82f,0.78f,0};
         const auto includePhone=[&](const PlayerState& player,bool active){if(!active||!player.inSecretRoom)return;const float distance=length(player.pos-tvPosition);phoneProximity=std::max(phoneProximity,1.0f-clampf(distance/6.0f,0.0f,1.0f));};
         includePhone(state.player,true);if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)includePhone(peer.player,peer.active);
@@ -3720,7 +3787,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glEnable(GL_CULL_FACE);glEnable(GL_LIGHTING);
     }
 
-    if(std::getenv("DB_SPATIAL_TEXT") && hudVisible_ &&
+    if(hudVisible_ &&
        state.hud.energyTicker[0] &&
        state.time<state.hud.energyTickerUntil){
 
