@@ -380,7 +380,7 @@ inline EnemyLocomotionOutput updateEnemyLocomotion(
 
     const bool rotationalStep = std::abs(turnError) > 0.28f;
     const bool travelStep = requestedSpeed > 0.08f;
-    const bool recoveryStep = locomotion.recoveryUrgency > 0.08f;
+    const bool recoveryStep = urgencyTarget > 0.08f;
     if (locomotion.swingFoot < 0 && input.grounded && locomotion.stepCooldown <= 0.0f
         && (travelStep || rotationalStep || recoveryStep)) {
         int swingIndex = locomotion.nextSwingFoot;
