@@ -50,3 +50,12 @@ authoritative world-space values; selection is recomputed at each observation.
 The protocol intentionally exposes the nearest actionable subject rather than
 dumping runtime arrays. The external policy must re-observe after every bounded
 action because the selected enemy, soul, or objective can change.
+
+## Character terminal and test mode
+
+The native agent emits `AGENT_TERMINAL` for each observation with held, selection,
+executed, executions, sacrifice, first_person, test_run, vacuum_active and
+vacuum_power. A `codec <command>` input dispatches only the existing bounded
+Developer Deck command parser while the deck is open in a developer build.
+The `key c` and `key v` inputs exercise the ordinary terminal/camera paths.
+Key and codec actions advance the observation revision at the same tick.

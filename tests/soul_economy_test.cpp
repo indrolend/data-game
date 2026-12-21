@@ -144,6 +144,21 @@ int main() {
     functionGame->restoreCheckpoint(*checkpoint);
     check(functionGame->state().progression.run.sacrificeLevel==10&&
           near(functionGame->state().player.battery,75),"checkpoint_function_ownership");
+    auto& advance=functionGame->fixtureMutableState();
+    advance.progression.run.functionDropSerial=17;
+    advance.roomClear=true;advance.player.pos={0,PHONE_MODEL_HEIGHT*.5f,-20.8f};
+    advance.player.vel={0,0,-20};advance.player.grounded=true;
+    const auto normalLifetime=advance.progression.permanent.lifetimeRoomsCleared;
+    for(int i=0;i<8&&functionGame->state().roomIndex==1;++i){
+        functionGame->setTouchControls(0,1,0,0,false,false,false,false,false,false);
+        functionGame->update(kDt);
+    }
+    check(functionGame->state().roomIndex>1&&
+          functionGame->state().progression.run.sacrificeLevel==10&&
+          functionGame->state().progression.run.functionDropSerial==17,"function_survives_room_transition");
+    check(functionGame->state().progression.permanent.lifetimeRoomsCleared==normalLifetime+1,
+          "normal_room_reward_preserved");
+    check(!functionGame->invokeSacrifice(),"upgrade_menu_blocks_invocation");
 
     // Drive the ordinary melee-to-flower path. Changing only the function
     // serial can affect flower kind but must not consume another RNG value.
@@ -205,6 +220,7 @@ int main() {
     check(lab->state().testRun,"test_mode_retained_after_door");
     check(lab->state().progression.permanent.lifetimeRoomsCleared==lifetime&&
           lab->state().progression.permanent.revision==revision,"lab_no_permanent_reward");
+    lab->reset();check(!lab->state().testRun,"reset_returns_normal_rules");
 
     if (!ok) {
         std::fprintf(stderr,

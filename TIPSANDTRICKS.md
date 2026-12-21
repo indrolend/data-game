@@ -11,7 +11,16 @@
 ### Developer Mode
 
 - Configure with `DB_ENABLE_DEVELOPER_CONSOLE=ON` and keep storefront builds at the default `OFF`.
-- Open the in-game console with the grave accent key.
+- Hold C (controller right-stick click) to expose the character terminal.
+  Arrow keys select and Enter executes once per press; controller D-pad and A
+  perform the equivalent actions. Movement and vacuum continue while held.
+  V/F2 (controller Back) switches the ordinary camera independently.
+- Open the Developer Deck with the grave accent key. A developer mutation
+  marks the run Test; permanent acquisition, spending and save writes are
+  disabled during that run. Restart returns to Normal rules.
+- `function sacrifice` installs one Sacrifice level in a Test run. Native
+  agent replay can use `key grave press`, `codec function sacrifice`,
+  `codec soul spawn`, and `key escape press` to exercise this in a fixture.
 - `lighting show` reports lighting-control overrides; `lighting input time <seconds>` freezes time and `lighting input time live` releases it.
 - Isolate sterile fixtures with `lighting lights isolate <0..2>`, restore them with `lighting lights all`, toggle one with `lighting light <0..2> on|off`, and sweep its contribution with `lighting light <0..2> intensity <0..4>`.
 - `shadow show` reports requested/effective shadow paths and mapped readiness.
@@ -38,9 +47,18 @@
 - Use interactive window control only for subjective input feel. Convert the
   resulting issue into a checked-in command stream or native fixture before
   claiming a fix, then replay the identical fixture for before/after evidence.
-- Compare schema 5 `state_digest` sequences before comparing screenshots. The
+- Compare native schema 4 `state_digest` sequences before comparing screenshots. The
   first digest mismatch is an authoritative gameplay divergence; matching
   digests with different frames or transforms isolates presentation behavior.
+  Solo digests now include function ownership, function drop serial, flower RNG,
+  and active flower type; network wire hashes retain their existing layout.
+- `AGENT_TERMINAL` exposes held state, selection, execution count, Sacrifice
+  level, camera, Test eligibility and vacuum power. Non-tick key/codec actions
+  advance the frame receipt revision so before/after captures survive.
+- Prepared material comparisons should set `DB_DISABLE_PBR=1` in both arms.
+  Native startup reports `MATERIAL_PATH`. Windows currently uses prepared
+  textures; the GLSL implementation is macOS-only. Verify the actual frame
+  and asset hash before assuming PBR is active.
 
 ## PowerShell
 

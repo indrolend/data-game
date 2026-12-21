@@ -64,7 +64,7 @@ for name, passed in checks.items():
 p = run([
     "key grave press", "codec function sacrifice", "codec soul spawn",
     "key escape press", "step frames=120 moveZ=0.5 sprint=1 vacuum=1 capture=off",
-    "key c press", "key up press", "step frames=30 moveZ=0.2 capture=off",
+    "key c press", "key up press", "step frames=30 moveZ=0.2 vacuum=1 capture=off",
     "observe", "key enter press", "key enter repeat", "observe",
     "key c release", "key v press", "step frames=1 capture=off", "quit"
 ])
@@ -77,6 +77,7 @@ terminal_checks = {
     "test_install": r[2]["sacrifice"] == "1" and r[2]["test_run"] == "1",
     "terminal_hold": r[6]["held"] == "1" and r[7]["selection"] == "4",
     "movement_while_held": s[8]["frame"] == "150" and s[8]["pos"] != s[6]["pos"],
+    "vacuum_while_held": r[8]["vacuum_active"] == "1" and float(r[8]["vacuum_power"]) > 0.3,
     "sacrifice_conversion": int(before["souls"]) == 1 and int(after["souls"]) == 0
         and abs(float(after["battery"])-min(100.,float(before["battery"])+20.)) < .001
         and r[10]["executed"] == "4" and r[10]["executions"] == "1",

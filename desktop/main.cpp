@@ -2120,10 +2120,11 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
                 feet.leftContact,feet.rightContact,feet.leftLoad,feet.rightLoad,feet.recoveryUrgency,
                 body.disruption,body.supportContact,body.fallen?1:0,enemy.walkTarget.x,enemy.walkTarget.y,enemy.walkTarget.z);
         }
-        std::printf("AGENT_TERMINAL tick=%llu held=%d selection=%d executed=%d executions=%d sacrifice=%d first_person=%d test_run=%d\n",
+        std::printf("AGENT_TERMINAL tick=%llu held=%d selection=%d executed=%d executions=%d sacrifice=%d first_person=%d test_run=%d vacuum_active=%d vacuum_power=%.6f\n",
             static_cast<unsigned long long>(tick),state.localSettings.terminalHeld?1:0,state.localSettings.terminalSelection,
             state.localSettings.terminalLastExecuted,static_cast<int>(state.localSettings.terminalExecutions),
-            state.progression.run.sacrificeLevel,state.camera.firstPerson?1:0,state.testRun?1:0);
+            state.progression.run.sacrificeLevel,state.camera.firstPerson?1:0,state.testRun?1:0,
+            state.vacuum.active?1:0,state.vacuum.power);
         const auto selected=selectedPhoneElement(state);
         std::printf("AGENT_MENU tick=%llu paused=%d page=%d selection=%d count=%d action=%d graphics=%d shadows=%d close_requested=%d\n",
             static_cast<unsigned long long>(tick),state.uiPaused?1:0,static_cast<int>(state.localSettings.menuPage),
