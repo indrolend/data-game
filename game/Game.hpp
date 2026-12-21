@@ -352,6 +352,8 @@ struct CapturePointState {
 };
 
 struct BulletState {
+    int tvGain = 0;
+    int tvOwner = 0;
     Vec3 pos;
     Vec3 vel;
     bool alive = false;
@@ -367,13 +369,17 @@ struct BulletState {
 };
 
 struct PendingShotState {
+    int tvGain = 0;
     bool active = false;
     bool brute = false;
     float age = 0.0f;
     SoulRecord soul;
 };
 
+enum class FunctionId { None, Sacrifice };
+
 struct FlowerPowerupState {
+    FunctionId function = FunctionId::None;
     Vec3 pos;
     Vec3 vacuumVelocity;
     float baseY = 0.38f;
@@ -490,6 +496,8 @@ struct PermanentProgressionState {
 };
 
 struct RunProgressionState {
+    unsigned int functionDropSerial = 0;
+    int sacrificeLevel = 0;
     std::array<int,3> temporaryLevels{};
     std::array<int,3> networkSharedPermanentLevels{};
     int accuracyStacks = 0;
@@ -522,6 +530,8 @@ struct SecretTvState {
     Vec3 entrancePos {13.9f, PHONE_BODY_HEIGHT * 0.5f, 4.8f};
     Vec3 entranceNormal {-1.0f, 0.0f, 0.0f};
     float donationCooldown = 0.0f;
+    Vec3 impactPosition{};
+    float impactPulse = 0.0f;
     float knockCueTimer = 0.0f;
     float knockVolume = 0.0f;
     float knockPulse = 0.0f;
@@ -563,6 +573,10 @@ struct LocalSettingsState {
     // Slot 9 is retained only for save-layout compatibility with older builds.
     std::array<int, 10> keyboardBindings{{87,83,65,68,340,32,70,81,67,0}};
     int rebindingAction = -1;
+    bool terminalHeld = false;
+    int terminalSelection = 0;
+    int terminalLastExecuted = -1;
+    unsigned terminalExecutions = 0;
 };
 
 struct UpgradeMenuState {
@@ -872,6 +886,7 @@ public:
     void disableNetwork();
     void setNetworkRoom(const char* code, const char* status, bool connected);
     void setPersistentProgression(std::int64_t tokens, int shotLevel, int lungeLevel, int attackLevel, std::uint64_t lifetimeRoomsCleared=0, int bestRoomCleared=0);
+    bool invokeSacrifice();
     bool chooseTemporaryUpgrade(int track);
     bool purchasePermanentUpgrade(int track);
     void setNetworkPeerActive(int playerId, bool active);

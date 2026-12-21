@@ -29,11 +29,16 @@ public:
         }
     }
     bool available() const { return !clips_.empty(); }
-    Color sample(int x,int y,float time,int signal) const {
-        if(clips_.empty())return {0.12f,0.28f,0.32f};
+    const std::uint16_t* framePixels(float time,int signal) const {
+        if(clips_.empty())return nullptr;
         const std::size_t channel=(static_cast<std::size_t>(std::max(0,static_cast<int>(time/ChannelSeconds)))+static_cast<std::size_t>(std::max(0,signal))*3u)%clips_.size();
         const Clip& clip=clips_[channel];const std::uint32_t clock=clip.durationMs?static_cast<std::uint32_t>(time*1000.0f)%clip.durationMs:0;std::uint32_t elapsed=0;const Frame* selected=&clip.frames.back();for(const Frame& frame:clip.frames){elapsed+=frame.delayMs;if(clock<elapsed){selected=&frame;break;}}
-        const std::uint16_t pixel=selected->pixels[static_cast<std::size_t>(Rows-1-y)*Columns+x];
+        return selected->pixels.data();
+    }
+    Color sample(int x,int y,float time,int signal) const {
+        const auto* pixels=framePixels(time,signal);
+        if(!pixels)return {0.12f,0.28f,0.32f};
+        const std::uint16_t pixel=pixels[static_cast<std::size_t>(Rows-1-y)*Columns+x];
         return {((pixel>>11)&31)/31.0f,((pixel>>5)&63)/63.0f,(pixel&31)/31.0f};
     }
 private:

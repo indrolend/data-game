@@ -158,7 +158,8 @@ constexpr float FLOWER_VACUUM_DIRECTION_RESPONSE = 2.4f;
 constexpr float FLOWER_VACUUM_CAPTURE_RADIUS = 0.52f;
 
 bool localPhoneMenuPresentation(const GameState& state) {
-    return state.upgradeMenu.active ||
+    return state.localSettings.terminalHeld ||
+        state.upgradeMenu.active ||
         (((!state.started && !state.dead) || state.cinematic.introActive || state.uiPaused) &&
         !state.multiplayer.enabled);
 }
@@ -930,6 +931,19 @@ void Game::spawnFlowerPowerup(float x, float y, float z) {
     slot->baseY = std::max(FLOWER_POWERUP_GROUND_Y, y);
     slot->pos = {dropX, slot->baseY, dropZ};
     slot->rotationY = nextFlowerRandom() * DB_PI * 2.0f;
+
+    if (!state_.multiplayer.enabled && !state_.attractMode) {
+        unsigned int value = state_.flowerRandomState ^
+            (++state_.progression.run.functionDropSerial * 0x9e3779b9u);
+        value ^= value >> 16;
+        value *= 0x7feb352du;
+        value ^= value >> 15;
+        value *= 0x846ca68bu;
+        value ^= value >> 16;
+
+        if (value & 1u)
+            slot->function = FunctionId::Sacrifice;
+    }
 }
 
 void Game::updateFlowerPowerups(float dt) {
@@ -969,7 +983,14 @@ void Game::updateFlowerPowerups(float dt) {
         const bool bodyContact=(dx*dx+dz*dz<=FLOWER_PICKUP_HORIZONTAL_RADIUS*FLOWER_PICKUP_HORIZONTAL_RADIUS&&std::abs(dy)<=FLOWER_PICKUP_VERTICAL_RADIUS);
         const bool vacuumCapture=vacuumOffered&&length(state_.phoneTransform.vacuumPullPoint-flowerWorld)<=FLOWER_VACUUM_CAPTURE_RADIUS;
         if (bodyContact||vacuumCapture) {
-            addFlowerPowerupStack(FLOWER_PICKUP_VALUE);
+            if (flower.function == FunctionId::Sacrifice) {
+                auto& level = state_.progression.run.sacrificeLevel;
+                level = std::min(10, level + 1);
+                state_.phoneDisplay.powerPulse = 1.0f;
+                setEnergyTicker("+ SACRIFICE",2);
+            } else {
+                addFlowerPowerupStack(FLOWER_PICKUP_VALUE);
+            }
             flower = FlowerPowerupState{};
         }
     }
@@ -1114,6 +1135,26 @@ bool Game::spendBattery(float amount,BatteryReason reason) {
         triggerRunDeath();
         return false;
     }
+    return true;
+}
+
+bool Game::invokeSacrifice() {
+    auto& player = state_.player;
+    const int level = state_.progression.run.sacrificeLevel;
+
+    if (!state_.started || state_.dead || state_.uiPaused ||
+        state_.upgradeMenu.active || state_.multiplayer.enabled ||
+        !player.alive || player.downed || level <= 0)
+        return false;
+
+    if (player.souls <= 0 || player.battery >= 100.0f)
+        return false;
+
+    if (!consumeStoredSoul(player))
+        return false;
+
+    gainBattery(20.0f + 5.0f * (level - 1), BatteryReason::Combo);
+    state_.phoneDisplay.powerPulse = 1.0f;
     return true;
 }
 
@@ -1737,6 +1778,7 @@ void Game::updateTeamRevival(float dt){if(!state_.multiplayer.enabled||!state_.m
 void Game::updateSecretTv(float dt) {
     auto& tv = state_.secretTv;
     tv.available = state_.roomClear && secretTvAppearsInRoom(state_.roomIndex);
+    tv.impactPulse = std::max(0.0f, tv.impactPulse - dt*2.0f);
     tv.donationCooldown = std::max(0.0f, tv.donationCooldown - dt);
     tv.knockCueTimer = std::max(0.0f, tv.knockCueTimer - dt);
     tv.knockVolume = 0.0f;
@@ -1798,29 +1840,6 @@ void Game::updateSecretTv(float dt) {
         }
         if (!player.inSecretRoom) continue;
         player.secretVisitTimer = std::max(0.0f, player.secretVisitTimer - dt);
-        if (inputs[id]->shootPressed && player.souls > 0 && !tv.broken && tv.donationCooldown <= 0.0f) {
-            inputs[id]->shootPressed = false;
-            const int signalGain = secretTvSignalGain(player.souls);
-            consumeStoredSoul(player);
-            tv.signal += signalGain;
-            tv.donationCooldown = 0.70f;
-            const int denominator = tv.signal < 6 ? 12 : tv.signal < 12 ? 9 : tv.signal < 18 ? 7 : tv.signal < 24 ? 5 : 4;
-            const float roll = seededRoomValue(static_cast<float>(state_.roomSeed) * 0.17f + static_cast<float>(tv.signal) * 13.71f + static_cast<float>(tv.damage) * 31.3f);
-            if (roll < 1.0f / static_cast<float>(denominator)) {
-                ++tv.damage;
-                if (tv.damage >= tv.tolerance) tv.broken = true;
-            }
-            if (id == 0) {
-                if (tv.broken) {
-                    setEnergyTicker("NO SIGNAL", 1);
-                } else {
-                    char message[48]{};
-                    std::snprintf(message, sizeof(message), "SIGNAL +%d", signalGain);
-                    setEnergyTicker(message, 2);
-                }
-                if (!tv.broken) emitAudio(AudioCue::RewardNice, 0.30f);
-            }
-        }
         if (player.secretVisitTimer <= 0.0f || player.pos.x >= 43.45f) {
             player.inSecretRoom = false;
             player.pos = tv.entrancePos + tv.entranceNormal * 0.72f;
@@ -2627,6 +2646,17 @@ void Game::updatePlayer(float dt) {
         resolvePlayerObstacleCollisions(previousX,previousZ);
         resolveDoorwayCollisions(previousX,previousZ);
         if(simulationPlayerId_==0) updateRoomTopology(previousZ,p.pos.z);
+    }
+    if(p.inSecretRoom && p.pos.y-PHONE_SOLID_HALF_Y<1.35f){
+        const float r=PLAYER_COLLISION_RADIUS, lo=41.785f-r, hi=42.935f+r, side=0.656f+r;
+        if(p.pos.z>-side && p.pos.z<side){
+            if(previousX<=lo && p.pos.x>lo){p.pos.x=lo;p.vel.x=0;}
+            else if(previousX>=hi && p.pos.x<hi){p.pos.x=hi;p.vel.x=0;}
+        }
+        if(p.pos.x>lo && p.pos.x<hi){
+            if(previousZ<=-side && p.pos.z>-side){p.pos.z=-side;p.vel.z=0;}
+            else if(previousZ>=side && p.pos.z<side){p.pos.z=side;p.vel.z=0;}
+        }
     }
     if (p.pos.y > getPlayerCeilingLimit()) { p.pos.y = getPlayerCeilingLimit(); if (p.jumpVel > 0) p.jumpVel = 0; }
     const bool caughtLedge=tryBeginLedgeHang();
@@ -3644,11 +3674,13 @@ void Game::finishAirLungeLanding(float impactSpeed){
     if(pairSynergyTier(UpgradeTrack::Lunge,UpgradeTrack::Attack)>0)state_.progression.run.impactGuardTimer=std::max(state_.progression.run.impactGuardTimer,IMPACT_GUARD_SECONDS*0.65f);
 }
 void Game::shootStoredSoul() {
-    if (state_.player.inSecretRoom) return;
+    const bool tvShot=state_.player.inSecretRoom;
+    if(tvShot && (state_.secretTv.broken || state_.secretTv.donationCooldown>0)) return;
     if (state_.player.souls <= 0) return;
     for (auto& pending : state_.pendingShots) if (!pending.active) {
-        if (!spendBattery(BATTERY_SHOOT_COST,BatteryReason::Shoot)) return;
+        if (!tvShot && !spendBattery(BATTERY_SHOOT_COST,BatteryReason::Shoot)) return;
         pending=PendingShotState{}; pending.active=true;
+        if(tvShot){pending.tvGain=secretTvSignalGain(state_.player.souls);state_.secretTv.donationCooldown=0.70f;}
         consumeStoredSoul(state_.player,&pending.soul);
         pending.brute=pending.soul.brute;
         if(pending.soul.id==0) pending.soul=makeSoulRecord(pending.brute,state_.roomIndex);
@@ -3675,7 +3707,7 @@ void Game::processPendingShots(float dt) {
         Vec3 direction=state_.camera.forward;
         direction.y=clampf(direction.y,BULLET_MAX_DOWN_AIM,BULLET_MAX_UP_AIM);
         direction=normalized(direction);
-        direction=assistedActionDirection(
+        if(!pending.tvGain) direction=assistedActionDirection(
             state_.phoneTransform.screenCenter+state_.phoneTransform.screenNormal*(SCREEN_FRONT_OFFSET+0.28f),
             direction,
             pending.brute?15.0f:13.0f,
@@ -3686,12 +3718,13 @@ void Game::processPendingShots(float dt) {
         direction.y=clampf(direction.y,BULLET_MAX_DOWN_AIM,BULLET_MAX_UP_AIM);
         direction=normalized(direction);
         *slot=BulletState{}; slot->alive=true; slot->life=BULLET_LIFE; slot->brute=pending.brute; slot->soul=pending.soul;
+        slot->tvGain=pending.tvGain;slot->tvOwner=simulationPlayerId_;
         slot->pos=state_.phoneTransform.screenCenter+state_.phoneTransform.screenNormal*(SCREEN_FRONT_OFFSET+0.28f);
         slot->pos.y=std::max(slot->pos.y,0.95f);
         state_.environmentVisual.latestShotOrigin=slot->pos;
         state_.environmentVisual.latestShotAge=0.0f;
         slot->vel=direction*(slot->brute?BULLET_BRUTE_SPEED:BULLET_SPEED);
-        slot->vel.y+=BULLET_VERTICAL_LIFT;
+        if(!pending.tvGain) slot->vel.y+=BULLET_VERTICAL_LIFT;
         emitAudio(AudioCue::SentMessage,0.62f);
         spawnParticleBurst(slot->pos,ParticleMaterial::Soul);
         pending=PendingShotState{};
@@ -4624,6 +4657,63 @@ void Game::updateBullets(float dt) {
                 b.dropped=false;
                 b.vel+=toPhone*(BULLET_VACUUM_ACCELERATION/std::max(distance,0.2f)*dt);
             }
+        }
+        if(b.tvGain){
+            if(b.dropped){b.spin+=dt*1.8f;continue;}
+            b.vel.y-=BULLET_GRAVITY*dt;
+            b.vel*=std::pow(BULLET_AIR_DRAG_PER_SECOND,dt);
+            const Vec3 end=b.pos+b.vel*dt;
+            // Swept sphere against the measured casing bounds. Screen contact
+            // uses the front face and authored display aperture.
+            const float lo[3]={41.785f-BULLET_RADIUS,-BULLET_RADIUS,-0.656f-BULLET_RADIUS};
+            const float hi[3]={42.935f+BULLET_RADIUS,1.35f+BULLET_RADIUS,0.656f+BULLET_RADIUS};
+            const float o[3]={b.pos.x,b.pos.y,b.pos.z}, d[3]={end.x-b.pos.x,end.y-b.pos.y,end.z-b.pos.z};
+            float enter=0,leave=1;int axis=-1;float sign=0;bool hit=true;
+            for(int i=0;i<3;++i){
+                if(std::abs(d[i])<1e-6f){if(o[i]<lo[i]||o[i]>hi[i])hit=false;continue;}
+                float a=(lo[i]-o[i])/d[i],c=(hi[i]-o[i])/d[i],n=-1;
+                if(a>c){std::swap(a,c);n=1;}
+                if(a>=enter){enter=a;axis=i;sign=n;}
+                leave=std::min(leave,c);if(enter>leave)hit=false;
+            }
+            if(hit&&axis>=0&&enter<=1){
+                b.pos=b.pos+(end-b.pos)*enter;
+                auto& tv=state_.secretTv;
+                if(axis==0&&sign<0&&b.pos.y>=0.460f&&b.pos.y<=1.239f&&std::abs(b.pos.z)<=0.519f&&!tv.broken){
+                    const int signalGain=b.tvGain;
+                    const int id=b.tvOwner;
+                    tv.impactPosition={41.785f,b.pos.y,b.pos.z};tv.impactPulse=1;
+                    spawnParticleBurst(tv.impactPosition,ParticleMaterial::Soul);
+                    b=BulletState{};
+            tv.signal += signalGain;
+            tv.donationCooldown = 0.70f;
+            const int denominator = tv.signal < 6 ? 12 : tv.signal < 12 ? 9 : tv.signal < 18 ? 7 : tv.signal < 24 ? 5 : 4;
+            const float roll = seededRoomValue(static_cast<float>(state_.roomSeed) * 0.17f + static_cast<float>(tv.signal) * 13.71f + static_cast<float>(tv.damage) * 31.3f);
+            if (roll < 1.0f / static_cast<float>(denominator)) {
+                ++tv.damage;
+                if (tv.damage >= tv.tolerance) tv.broken = true;
+            }
+            if (id == 0) {
+                if (tv.broken) {
+                    setEnergyTicker("NO SIGNAL", 1);
+                } else {
+                    char message[48]{};
+                    std::snprintf(message, sizeof(message), "SIGNAL +%d", signalGain);
+                    setEnergyTicker(message, 2);
+                }
+                if (!tv.broken) emitAudio(AudioCue::RewardNice, 0.30f);
+            }
+                    continue;
+                }
+                Vec3 normal{};if(axis==0)normal.x=sign;else if(axis==1)normal.y=sign;else normal.z=sign;
+                b.vel=(b.vel-normal*(2*dot3(b.vel,normal)))*BULLET_WALL_RETENTION;
+                b.pos+=normal*BULLET_CONTACT_EPSILON;
+            }else b.pos=end;
+            if(b.pos.y<=BULLET_DROP_Y || b.pos.x<36.7f || b.pos.x>44.1f || std::abs(b.pos.z)>3.2f){
+                b.pos.x=clampf(b.pos.x,36.9f,43.9f);b.pos.z=clampf(b.pos.z,-3.0f,3.0f);
+                b.pos.y=BULLET_DROP_Y;b.vel={};b.dropped=true;
+            }
+            b.spin+=dt*10;continue;
         }
         if (b.dropped) {
             if (getWorldSupport(b.pos.x, b.pos.z, BULLET_RADIUS).available) {

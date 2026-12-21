@@ -948,7 +948,7 @@ DesktopGamepadInput pollGamepad(GLFWwindow* window,HostState& host){
         input.jumpPressed=pressed(GLFW_GAMEPAD_BUTTON_A)||pressed(GLFW_GAMEPAD_BUTTON_LEFT_BUMPER);
         input.meleePressed=pressed(GLFW_GAMEPAD_BUTTON_X)||leftTriggerPressed;
         input.shootPressed=pressed(GLFW_GAMEPAD_BUTTON_Y)||pressed(GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER);
-        input.cameraPressed=pressed(GLFW_GAMEPAD_BUTTON_RIGHT_THUMB);
+        input.cameraPressed=currentButtons[GLFW_GAMEPAD_BUTTON_RIGHT_THUMB]==GLFW_PRESS;
         if(pressed(GLFW_GAMEPAD_BUTTON_DPAD_UP))host.game.setCommSignal(1);
         else if(pressed(GLFW_GAMEPAD_BUTTON_DPAD_RIGHT))host.game.setCommSignal(2);
         else if(pressed(GLFW_GAMEPAD_BUTTON_DPAD_DOWN))host.game.setCommSignal(3);
@@ -1154,6 +1154,43 @@ if(host->codec.open){
 
     if(action==GLFW_PRESS&&host->game.state().localSettings.rebindingAction>=0){auto& settings=host->game.hostMutableState().localSettings;if(key==GLFW_KEY_ESCAPE){settings.rebindingAction=-1;return;}const int actionIndex=settings.rebindingAction;int conflict=-1;for(int i=0;i<9;++i)if(i!=actionIndex&&settings.keyboardBindings[i]==key){conflict=i;break;}const int old=settings.keyboardBindings[actionIndex];settings.keyboardBindings[actionIndex]=key;if(conflict>=0)settings.keyboardBindings[conflict]=old;settings.rebindingAction=-1;host->audio.playMenuCue(true);return;}
 
+    {
+        auto& state=host->game.hostMutableState();
+        auto& terminal=state.localSettings;
+
+        const bool held=host->focused&&host->mouseCaptured&&
+            state.started&&!state.dead&&!state.attractMode&&
+            !state.uiPaused&&!state.upgradeMenu.active&&
+            glfwGetKey(window,terminal.keyboardBindings[8])==GLFW_PRESS;
+
+        const bool up=key==GLFW_KEY_UP;
+        const bool down=key==GLFW_KEY_DOWN;
+        const bool left=key==GLFW_KEY_LEFT;
+        const bool right=key==GLFW_KEY_RIGHT;
+        const bool enter=key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER;
+
+        if(held&&(up||down||left||right||enter)){
+            if((up||down)&&(action==GLFW_PRESS||action==GLFW_REPEAT)){
+                terminal.terminalSelection=
+                    (terminal.terminalSelection+5+(down?1:-1))%5;
+                host->audio.playMenuCue(false);
+            }
+
+            if(enter&&action==GLFW_PRESS){
+                const bool success =
+                    terminal.terminalSelection != 4 ||
+                    host->game.invokeSacrifice();
+
+                terminal.terminalLastExecuted =
+                    success ? terminal.terminalSelection : -2;
+
+                if(success) ++terminal.terminalExecutions;
+                host->audio.playMenuCue(success);
+            }
+            return;
+        }
+    }
+
     const bool menuActive=menuItemCount(host->game.state())>0;
     if(menuActive&&!host->enteringJoinCode){
         // Menus release the cursor, so Escape has the same second-press exit
@@ -1229,6 +1266,7 @@ if(host->codec.open){
         return;
     }
 
+    if(key==host->game.state().localSettings.keyboardBindings[8])return;
     const int gameKey = gameKeyForGlfw(host->game.state().localSettings,key);
     if (gameKey >= 0) {
         host->game.setKey(gameKey, action != GLFW_RELEASE);
@@ -3202,6 +3240,15 @@ int main(int argc, char** argv) {
         if(host.game.state().attractMode&&(std::abs(gamepad.moveX)>0.25f||std::abs(gamepad.moveZ)>0.25f||std::abs(gamepad.lookX)>0.25f||std::abs(gamepad.lookY)>0.25f||gamepad.vacuumHeld||gamepad.sprintHeld||gamepad.jumpPressed||gamepad.meleePressed||gamepad.shootPressed||gamepad.cameraPressed)){
             host.game.dismissAttractMode();setMouseCaptured(window,host,false);
         }
+        auto& terminal=host.game.hostMutableState().localSettings;
+        const auto& terminalState=host.game.state();
+        terminal.terminalHeld=host.focused&&host.mouseCaptured&&
+            terminalState.started&&!terminalState.dead&&
+            !terminalState.attractMode&&!terminalState.uiPaused&&
+            !terminalState.upgradeMenu.active&&!host.codec.open&&
+            (glfwGetKey(window,terminal.keyboardBindings[8])==GLFW_PRESS||
+             gamepad.cameraPressed);
+
         const bool leftMouseDown=glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         if(!leftMouseDown)host.suppressLeftMouseUntilRelease=false;
         const bool vacuumHeld = captureSoul || (leftMouseDown&&!host.suppressLeftMouseUntilRelease) || gamepad.vacuumHeld;
@@ -3218,7 +3265,7 @@ int main(int argc, char** argv) {
             gamepad.jumpPressed,
             gamepad.meleePressed,
             gamepad.shootPressed,
-            gamepad.cameraPressed
+            false
         );
         if(captureDemo){
             const int f=captureFrames;

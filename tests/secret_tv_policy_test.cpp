@@ -27,6 +27,9 @@ void prepareSecretRoom(Game& game, int roomIndex, int souls, int signal) {
     state.player.secretVisitRoom = roomIndex;
     state.player.secretVisitTimer = 120.0f;
     state.player.pos = {38.95f, 0.6f, 0.0f};
+    state.camera.yaw=-3.14159265f/2;
+    state.camera.pitch=0;
+    state.camera.forward={1,0,0};
     state.player.vel = {};
     for (auto& target : state.targets) target.alive = false;
     for (auto& request : state.respawnQueue) request = HumanRespawnRequest{};
@@ -36,6 +39,7 @@ void donate(Game& game) {
     game.setTouchControls(0.0f, 0.0f, 0.0f, 0.0f,
                           false, false, false, false, true, false);
     game.update(kDt);
+    for(int i=0;i<30;++i) game.update(kDt);
 }
 
 bool donationRollDamages(int roomSeed, int signal, int damage) {
@@ -90,6 +94,30 @@ int main() {
         check(game.state().secretTv.damage == 1, "damage-persists-across-rooms");
     }
 
+    {
+        Game game;game.reset();prepareSecretRoom(game,3,6,0);
+        game.setTouchControls(0,0,0,0,false,false,false,false,true,false);
+        game.update(kDt);
+        check(game.state().secretTv.signal==0,"no-instant-donation");
+        bool visible=false;
+        for(int i=0;i<30;++i){game.update(kDt);for(const auto& b:game.state().bullets)if(b.alive&&b.tvGain)visible=true;}
+        check(visible,"visible-projectile-before-impact");
+        check(game.state().secretTv.signal==2,"impact-awards-signal");
+    }
+    for(float z:{0.60f,1.5f}){
+        Game game;game.reset();prepareSecretRoom(game,3,1,0);
+        auto& b=game.fixtureMutableState().bullets[0];
+        b.alive=true;b.tvGain=1;b.pos={40,0.8f,z};b.vel={38,0,0};
+        for(int i=0;i<20;++i)game.update(kDt);
+        check(game.state().secretTv.signal==0,"casing-or-miss-no-signal");
+        check(game.state().bullets[0].alive,"miss-preserves-soul");
+    }
+    {
+        Game game;game.reset();prepareSecretRoom(game,3,1,0);
+        auto& state=game.fixtureMutableState();state.player.pos={41.0f,0.6f,0};state.player.vel={10,0,0};
+        for(int i=0;i<30;++i){game.setTouchControls(0,1,0,0,false,false,false,false,false,false);game.update(kDt);}
+        check(state.player.pos.x<41.785f,"casing-blocks-player");
+    }
     struct Boundary { int souls; int gain; };
     const Boundary boundaries[] = {
         {1, 1}, {5, 1}, {6, 2}, {11, 2}, {12, 3}, {17, 3},
