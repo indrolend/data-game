@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdio>
+#include <memory>
 
 #include "Game.hpp"
 #include "SoulEconomy.hpp"
@@ -101,6 +102,109 @@ int main() {
     ok &= postShotGain > moderateGain;
     ok &= near(postShotGain / emptyGain,
         soul_economy::passiveRegenMultiplier(PHONE_CAPACITY / 2 - 1), 0.002f);
+
+    auto functionGame=std::make_unique<Game>();
+    functionGame->reset();
+    auto& functionState=functionGame->fixtureMutableState();
+    for(auto& target:functionState.targets)target=TargetState{};
+    functionState.player.pos={0,0.08f,0};functionState.player.battery=20;
+    const auto check=[&](bool condition,const char* name){
+        if(!condition)std::fprintf(stderr,"FUNCTION_CONTRACT_FAIL %s\n",name);
+        ok &= condition;
+    };
+    const auto pickup=[&](FunctionId id){
+        auto& flower=functionGame->fixtureMutableState().flowers[0];
+        flower=FlowerPowerupState{};flower.active=true;flower.function=id;
+        flower.pos=functionGame->state().player.pos;flower.baseY=flower.pos.y;
+        functionGame->update(kDt);
+    };
+    check(!functionGame->invokeSacrifice(),"locked_invocation");
+    pickup(FunctionId::None);
+    check(functionState.energy.flowerStacks==1&&functionState.progression.run.sacrificeLevel==0,"ordinary_pickup");
+    pickup(FunctionId::Sacrifice);
+    check(functionState.progression.run.sacrificeLevel==1&&functionState.energy.flowerStacks==1,"function_pickup");
+    check(!functionGame->invokeSacrifice(),"empty_inventory");
+    check(functionGame->debugSpawnStoredSoul(),"stored_soul_fixture");
+    functionState.player.battery=100;
+    check(!functionGame->invokeSacrifice()&&functionState.player.souls==1,"full_battery_no_loss");
+    functionState.player.battery=20;
+    check(functionGame->invokeSacrifice()&&functionState.player.souls==0&&near(functionState.player.battery,40),"level_one_conversion");
+    pickup(FunctionId::Sacrifice);
+    check(functionState.progression.run.sacrificeLevel==2,"duplicate_acquisition");
+    for(int i=0;i<12;++i)pickup(FunctionId::Sacrifice);
+    check(functionState.progression.run.sacrificeLevel==10,"level_cap");
+    check(functionGame->debugSpawnStoredSoul(),"second_stored_soul");
+    functionState.player.battery=10;
+    const float supplemental=functionState.energy.supplementalValue;
+    check(functionGame->invokeSacrifice()&&near(functionState.player.battery,75)&&functionState.player.souls==0&&near(functionState.energy.supplementalValue,supplemental),"level_ten_conversion");
+    // Restore the actual run-owned function inventory from a checkpoint.
+    auto checkpoint=std::make_unique<Game::Checkpoint>(functionGame->captureCheckpoint());
+    functionGame->reset();
+    check(functionGame->state().progression.run.sacrificeLevel==0,"reset_ownership");
+    functionGame->restoreCheckpoint(*checkpoint);
+    check(functionGame->state().progression.run.sacrificeLevel==10&&
+          near(functionGame->state().player.battery,75),"checkpoint_function_ownership");
+
+    // Drive the ordinary melee-to-flower path. Changing only the function
+    // serial can affect flower kind but must not consume another RNG value.
+    bool sawFunction=false,sawOrdinary=false,sawDifferentKind=false;
+    const auto bruteFixture=[](Game& game,unsigned seed,unsigned serial){
+        game.reset();
+        auto& state=game.fixtureMutableState();
+        for(auto& target:state.targets)target=TargetState{};
+        for(auto& request:state.respawnQueue)request=HumanRespawnRequest{};
+        state.cinematic=CinematicState{};
+        state.player.pos={0,.08f,0};state.player.grounded=true;
+        state.camera.yaw=0;state.camera.pitch=0;state.camera.forward={0,0,-1};
+        auto& target=state.targets[0];target=TargetState{};
+        target.alive=true;target.brute=true;target.armor=.10f;target.health=1;
+        target.attackCooldown=999;target.pos=state.player.pos+Vec3{0,0,-.75f};
+        target.walkTarget=target.pos;
+        state.flowerRandomState=seed;
+        state.progression.run.functionDropSerial=serial;
+        game.setTouchControls(0,0,0,0,false,false,false,true,false,false);
+        game.update(kDt);
+        game.setTouchControls(0,0,0,0,false,false,false,false,false,false);
+        game.update(kDt);
+    };
+    auto dropA=std::make_unique<Game>();
+    auto dropB=std::make_unique<Game>();
+    for(unsigned seed=1;seed<=128&&!(sawFunction&&sawOrdinary&&sawDifferentKind);++seed){
+        bruteFixture(*dropA,seed,0);bruteFixture(*dropB,seed,1);
+        const auto& a=dropA->state();const auto& b=dropB->state();
+        check(a.targets[0].slurpable&&b.targets[0].slurpable,"brute_defeated");
+        check(a.flowerRandomState==b.flowerRandomState,"function_assignment_rng_isolation");
+        check(a.flowers[0].active==b.flowers[0].active,"same_drop_decision");
+        if(!a.flowers[0].active)continue;
+        check(near(a.flowers[0].pos.x,b.flowers[0].pos.x)&&near(a.flowers[0].pos.z,b.flowers[0].pos.z),
+              "same_flower_position");
+        const auto kind=a.flowers[0].function;
+        sawDifferentKind|=kind!=b.flowers[0].function;
+        sawFunction|=kind==FunctionId::Sacrifice;sawOrdinary|=kind==FunctionId::None;
+        auto& state=dropA->fixtureMutableState();
+        state.player.pos=state.flowers[0].pos;state.player.vel={};
+        dropA->update(kDt);
+        check(!dropA->state().flowers[0].active,"generated_flower_picked_up");
+        check(kind==FunctionId::Sacrifice?dropA->state().progression.run.sacrificeLevel==1:
+              dropA->state().energy.flowerStacks==1,"generated_flower_effect");
+    }
+    check(sawFunction&&sawOrdinary&&sawDifferentKind,"both_drop_kinds_and_serial_counterfactual");
+
+    auto lab=std::make_unique<Game>();
+    lab->debugStartTraversalLab();
+    auto& labState=lab->fixtureMutableState();
+    const auto lifetime=labState.progression.permanent.lifetimeRoomsCleared;
+    const auto revision=labState.progression.permanent.revision;
+    labState.player.pos={0,PHONE_MODEL_HEIGHT*.5f,-20.8f};
+    labState.player.vel={0,0,-20};labState.player.grounded=true;
+    for(int i=0;i<8&&lab->state().roomIndex==1;++i){
+        lab->setTouchControls(0,1,0,0,false,false,false,false,false,false);
+        lab->update(kDt);
+    }
+    check(lab->state().roomIndex>1,"lab_crossed_door");
+    check(lab->state().testRun,"test_mode_retained_after_door");
+    check(lab->state().progression.permanent.lifetimeRoomsCleared==lifetime&&
+          lab->state().progression.permanent.revision==revision,"lab_no_permanent_reward");
 
     if (!ok) {
         std::fprintf(stderr,

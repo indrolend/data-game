@@ -461,6 +461,9 @@ void Game::reset() {
     state_.localSettings.menuScroll=0.0f;
     state_.localSettings.menuHistoryDepth=0;
     state_.localSettings.rebindingAction=-1;
+    state_.localSettings.terminalHeld=false;
+    state_.localSettings.terminalLastExecuted=-1;
+    state_.localSettings.terminalExecutions=0;
     state_.secretTv.tolerance=2+(std::abs(state_.roomSeed)%3);
     resetRoom();
     state_.started=true;
@@ -529,7 +532,7 @@ void Game::restart() {
 }
 
 void Game::debugStartSecretTvTest(bool enterRoom) {
-    reset();
+    reset();state_.testRun=true;
     state_.roomIndex = 10;
     state_.roomSeed = 565010;
     resetRoom();
@@ -562,7 +565,7 @@ void Game::debugStartSecretTvTest(bool enterRoom) {
 }
 
 void Game::debugStartRallyLab(){
-    restart();state_.rallyLab=true;state_.cinematic.introActive=false;
+    restart();state_.testRun=true;state_.rallyLab=true;state_.cinematic.introActive=false;
     for(auto& target:state_.targets)target.alive=false;
     for(auto& bullet:state_.bullets)bullet=BulletState{};
     for(int i=0;i<state_.requiredSouls;++i)state_.captures[i].filled=true;
@@ -597,7 +600,7 @@ void Game::debugRerollRoom(){
 
 void Game::debugStartTraversalLab() {
     reset();
-    state_.traversalLab=true;
+    state_.testRun=true;state_.traversalLab=true;
     state_.requiredSouls=0;state_.depositedSouls=0;state_.roomClear=true;
     state_.upgradeMenu.active=false;state_.cinematic.introActive=false;
     for(auto& target:state_.targets)target=TargetState{};
@@ -619,7 +622,7 @@ void Game::debugStartTraversalLab() {
 }
 
 void Game::debugStartSlopeLab(){
-    reset();state_.slopeLab=true;state_.requiredSouls=0;state_.depositedSouls=0;state_.roomClear=true;
+    reset();state_.testRun=true;state_.slopeLab=true;state_.requiredSouls=0;state_.depositedSouls=0;state_.roomClear=true;
     state_.upgradeMenu.active=false;state_.cinematic.introActive=false;
     for(auto& target:state_.targets)target=TargetState{};for(auto& capture:state_.captures)capture=CapturePointState{};
     for(auto& collider:state_.roomColliders)collider=RoomCollider{};for(auto& slope:state_.slopeSupports)slope=SlopeSupport{};for(auto& rock:state_.rockSupports)rock=faceted_rock::Support{};
@@ -664,7 +667,7 @@ bool Game::debugPrepareCaptureShot(){
 }
 
 void Game::debugStartRoomInspector(){
-    reset();state_.roomInspector=true;state_.roomInspectorPremise=room_environment::RoomPremise::FieldOpen;state_.roomInspectorEnemies=false;
+    reset();state_.testRun=true;state_.roomInspector=true;state_.roomInspectorPremise=room_environment::RoomPremise::FieldOpen;state_.roomInspectorEnemies=false;
     debugStepRoomInspector(0,false);
 }
 
@@ -771,6 +774,7 @@ void Game::setUiPaused(bool paused){
     if(state_.upgradeMenu.active&&!paused)return;
     const bool wasPaused=state_.uiPaused;
     state_.uiPaused=paused;
+    if(paused)state_.localSettings.terminalHeld=false;
     if(paused&&!state_.multiplayer.enabled){
         state_.cinematic.textInteraction=1.0f;
         state_.cinematic.menuExitActive=false;
@@ -797,7 +801,7 @@ bool Game::chooseTemporaryUpgrade(int track){
 }
 
 bool Game::purchasePermanentUpgrade(int track){
-    if(!state_.upgradeMenu.active||track<0||track>=static_cast<int>(UpgradeTrack::Count))return false;
+    if(state_.testRun||!state_.upgradeMenu.active||track<0||track>=static_cast<int>(UpgradeTrack::Count))return false;
     if(state_.multiplayer.enabled&&!state_.multiplayer.authoritativeHost)return false;
     auto& permanent=state_.progression.permanent;
     if(permanent.tokens<=0||permanent.levels[track]>=5)return false;
@@ -1142,7 +1146,7 @@ bool Game::invokeSacrifice() {
     auto& player = state_.player;
     const int level = state_.progression.run.sacrificeLevel;
 
-    if (!state_.started || state_.dead || state_.uiPaused ||
+    if (!state_.started || state_.dead || state_.attractMode || state_.uiPaused ||
         state_.upgradeMenu.active || state_.multiplayer.enabled ||
         !player.alive || player.downed || level <= 0)
         return false;
@@ -2280,12 +2284,14 @@ void Game::updateRoomTopology(float previousZ, float currentZ) {
         const bool wasFloating = isFieldIslandActive();
         state_.doorTransition.active=true; state_.doorTransition.progress=1.0f;
         state_.doorTransition.distanceTravelled=0.0f; state_.doorTransition.lastPlayerPos=state_.player.pos;
-        auto& permanent=state_.progression.permanent;
-        const std::uint64_t beforeLifetime=permanent.lifetimeRoomsCleared;const int beforeBest=permanent.bestRoomCleared;
-        if(permanent.lifetimeRoomsCleared<std::numeric_limits<std::uint64_t>::max())++permanent.lifetimeRoomsCleared;
-        permanent.bestRoomCleared=std::max(permanent.bestRoomCleared,state_.roomIndex);++permanent.revision;
-        const material_unlocks::Memory memories[]={material_unlocks::Memory::Festive,material_unlocks::Memory::Wireframe,material_unlocks::Memory::Gummy};
-        for(const auto memory:memories)if(material_unlocks::newlyUnlocked(memory,beforeLifetime,beforeBest,permanent.lifetimeRoomsCleared,permanent.bestRoomCleared)){setEnergyTicker(material_unlocks::requirement(memory).name,2);break;}
+        if(!state_.testRun&&!state_.attractMode){
+            auto& permanent=state_.progression.permanent;
+            const std::uint64_t beforeLifetime=permanent.lifetimeRoomsCleared;const int beforeBest=permanent.bestRoomCleared;
+            if(permanent.lifetimeRoomsCleared<std::numeric_limits<std::uint64_t>::max())++permanent.lifetimeRoomsCleared;
+            permanent.bestRoomCleared=std::max(permanent.bestRoomCleared,state_.roomIndex);++permanent.revision;
+            const material_unlocks::Memory memories[]={material_unlocks::Memory::Festive,material_unlocks::Memory::Wireframe,material_unlocks::Memory::Gummy};
+            for(const auto memory:memories)if(material_unlocks::newlyUnlocked(memory,beforeLifetime,beforeBest,permanent.lifetimeRoomsCleared,permanent.bestRoomCleared)){setEnergyTicker(material_unlocks::requirement(memory).name,2);break;}
+        }
         if(state_.roomIndex<std::numeric_limits<int>::max())++state_.roomIndex;
         const std::uint32_t seedStep=9973u+static_cast<std::uint32_t>(seededRoomValue(991.0f)*1000000.0f);
         state_.roomSeed=static_cast<int>(static_cast<std::uint32_t>(state_.roomSeed)+seedStep); state_.topology.advancing = true;
@@ -2343,7 +2349,7 @@ void Game::chargeClosedDoorLoop() {
         spendBattery(LOOP_BATTERY_COST,BatteryReason::Loop);
         return;
     }
-    if(permanent.tokens>0){
+    if(!state_.testRun&&!state_.attractMode&&permanent.tokens>0){
         --permanent.tokens;
         ++permanent.revision;
         setEnergyTicker("EMERGENCY LOOP -1 TOKEN",1);
@@ -2356,6 +2362,7 @@ void Game::chargeClosedDoorLoop() {
 void Game::awardGoalToken(CapturePointState& capture) {
     if(capture.tokenAwarded)return;
     capture.tokenAwarded=true;
+    if(state_.testRun||state_.attractMode)return;
     ++state_.progression.permanent.tokens;
     ++state_.progression.permanent.revision;
     setEnergyTicker("GOAL +1 TOKEN",2);

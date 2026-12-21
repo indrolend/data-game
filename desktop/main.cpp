@@ -114,6 +114,7 @@ struct HostState {
     bool haveMouse = false;
     bool mouseCaptured = true;
     bool focused = true;
+    bool terminalKeyHeld = false;
     bool suppressLeftMouseUntilRelease = false;
     int gamepadId = -1;
     bool gamepadMapped = false;
@@ -136,6 +137,7 @@ struct HostState {
     bool previousGamepadMenuUp = false;
     bool previousGamepadMenuDown = false;
     dbmenu::MenuRepeatState controllerVerticalMenuRepeat;
+    dbmenu::MenuRepeatState terminalControllerRepeat;
     dbmenu::MenuRepeatState keyboardVerticalMenuRepeat;
     dbmenu::MenuRepeatState developerVerticalMenuRepeat;
     unsigned int lastHapticAudioSerial = 0;
@@ -160,6 +162,7 @@ struct DesktopGamepadInput {
     bool meleePressed = false;
     bool shootPressed = false;
     bool cameraPressed = false;
+    bool cameraTogglePressed = false;
 };
 
 float gamepadAxis(float value,float deadzone=0.18f){const float magnitude=std::abs(value);if(magnitude<=deadzone)return 0.0f;return std::copysign((magnitude-deadzone)/(1.0f-deadzone),value);}
@@ -170,7 +173,24 @@ void rumblePulse(const LocalSettingsState& settings,float low,float high,int mil
     const float scale=settings.controllerVibration==1?1.0f:1.30f;
     controllerRumblePulse(clampf(low*scale,0.0f,1.0f),clampf(high*scale,0.0f,1.0f),milliseconds);
 }
-void resetGamepadHistory(HostState& host){host.previousGamepadButtons.fill(GLFW_RELEASE);host.previousGamepadLeftTrigger=false;host.previousGamepadRightTrigger=false;host.previousGamepadMenuLeft=host.previousGamepadMenuRight=host.previousGamepadMenuUp=host.previousGamepadMenuDown=false;dbmenu::resetMenuRepeat(host.controllerVerticalMenuRepeat);controllerRumbleStop();}
+bool terminalAvailable(const HostState& host){
+    const auto& state=host.game.state();
+    return host.focused&&host.mouseCaptured&&state.started&&!state.dead&&
+        !state.attractMode&&!state.uiPaused&&!state.upgradeMenu.active&&!host.codec.open;
+}
+void moveTerminalSelection(HostState& host,int direction){
+    auto& terminal=host.game.hostMutableState().localSettings;
+    terminal.terminalSelection=(terminal.terminalSelection+5+direction)%5;
+    host.audio.playMenuCue(false);
+}
+void executeTerminalSelection(HostState& host){
+    auto& terminal=host.game.hostMutableState().localSettings;
+    const bool success=terminal.terminalSelection!=4||host.game.invokeSacrifice();
+    terminal.terminalLastExecuted=success?terminal.terminalSelection:-2;
+    if(success)++terminal.terminalExecutions;
+    host.audio.playMenuCue(success);
+}
+void resetGamepadHistory(HostState& host){host.previousGamepadButtons.fill(GLFW_RELEASE);host.previousGamepadLeftTrigger=false;host.previousGamepadRightTrigger=false;host.previousGamepadMenuLeft=host.previousGamepadMenuRight=host.previousGamepadMenuUp=host.previousGamepadMenuDown=false;dbmenu::resetMenuRepeat(host.controllerVerticalMenuRepeat);dbmenu::resetMenuRepeat(host.terminalControllerRepeat);controllerRumbleStop();}
 bool preferRawXboxLayout(int jid){const char* guid=glfwGetJoystickGUID(jid);return guid&&std::strcmp(guid,"030000005e040000130b000013050000")==0;}
 bool joystickTopologyDirty=true;
 void joystickConnectionCallback(int,int){joystickTopologyDirty=true;}
@@ -949,10 +969,23 @@ DesktopGamepadInput pollGamepad(GLFWwindow* window,HostState& host){
         input.meleePressed=pressed(GLFW_GAMEPAD_BUTTON_X)||leftTriggerPressed;
         input.shootPressed=pressed(GLFW_GAMEPAD_BUTTON_Y)||pressed(GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER);
         input.cameraPressed=currentButtons[GLFW_GAMEPAD_BUTTON_RIGHT_THUMB]==GLFW_PRESS;
+        input.cameraTogglePressed=pressed(GLFW_GAMEPAD_BUTTON_BACK);
+        const bool terminalHeld=input.cameraPressed&&terminalAvailable(host);
+        if(terminalHeld){
+            const int direction=menuDown?1:(menuUp?-1:0);
+            if(dbmenu::menuRepeatMove(host.terminalControllerRepeat,direction,glfwGetTime()))
+                moveTerminalSelection(host,direction);
+            if(pressed(GLFW_GAMEPAD_BUTTON_A))executeTerminalSelection(host);
+            // A is an execution key while the terminal is exposed. The
+            // left bumper still offers jump alongside movement and combat.
+            input.jumpPressed=pressed(GLFW_GAMEPAD_BUTTON_LEFT_BUMPER);
+        }else{
+            dbmenu::resetMenuRepeat(host.terminalControllerRepeat);
         if(pressed(GLFW_GAMEPAD_BUTTON_DPAD_UP))host.game.setCommSignal(1);
         else if(pressed(GLFW_GAMEPAD_BUTTON_DPAD_RIGHT))host.game.setCommSignal(2);
         else if(pressed(GLFW_GAMEPAD_BUTTON_DPAD_DOWN))host.game.setCommSignal(3);
         else if(pressed(GLFW_GAMEPAD_BUTTON_DPAD_LEFT))host.game.setCommSignal(4);
+        }
         if(pressed(GLFW_GAMEPAD_BUTTON_START))setMouseCaptured(window,host,!host.mouseCaptured);
         if(host.game.state().player.grabbedByTarget>=0&&std::abs(leftX)>0.35f)host.game.setWiggle(leftX*12.0f);
         if(input.shootPressed)rumblePulse(host.game.state().localSettings,0.08f,0.32f,36);
@@ -969,6 +1002,7 @@ DesktopGamepadInput pollGamepad(GLFWwindow* window,HostState& host){
 void setMouseCaptured(GLFWwindow* window, HostState& host, bool captured) {
     const bool wasPaused=host.game.state().uiPaused;
     host.mouseCaptured = captured;
+    if(!captured){host.terminalKeyHeld=false;host.game.hostMutableState().localSettings.terminalHeld=false;}
     host.haveMouse = false;
     host.lookX = 0.0;
     host.lookY = 0.0;
@@ -1000,6 +1034,7 @@ void setDeveloperCodecOpen(GLFWwindow* window,HostState& host,bool open){
     dbmenu::resetMenuRepeat(host.controllerVerticalMenuRepeat);
     if(open){
         if(host.game.state().multiplayer.enabled)return;
+        host.terminalKeyHeld=false;host.game.hostMutableState().localSettings.terminalHeld=false;
         host.codecPreviousPaused=host.game.state().uiPaused;host.codecPreviousMouseCaptured=host.mouseCaptured;
         host.game.clearInputState();host.lookX=host.lookY=0.0;host.haveMouse=false;host.mouseCaptured=false;
         glfwSetInputMode(window,GLFW_CURSOR,GLFW_CURSOR_NORMAL);host.codec.open=true;host.codec.actionFocus=false;
@@ -1016,6 +1051,9 @@ void setDeveloperCodecOpen(GLFWwindow* window,HostState& host,bool open){
 void executeDeveloperCodec(HostState& host){
     const std::string input=host.codec.input;host.codec.remember(input);host.codec.write("> "+input);
     const auto parsed=parseDeveloperCodecCommand(input);
+    const auto markTest=[&](){
+        host.game.hostMutableState().testRun=true;
+    };
     const auto invalid=[&](){host.codec.write(parsed.recognizedVerb?"INVALID ARGUMENTS":"UNKNOWN COMMAND");host.codec.write("type: help");};
     switch(parsed.command){
         case DeveloperCodecCommand::Help:host.codec.write("state | capture frame | soul spawn | battery full");host.codec.write("enemies on/off/toggle | room next/reroll");host.codec.write("colliders show/hide/toggle");host.codec.write("playtest rally/traversal/slope/rooms/field/tv/tv-enter");host.codec.write("environment | lighting | shadow inspectors");break;
@@ -1025,24 +1063,24 @@ void executeDeveloperCodec(HostState& host){
             host.codec.write("room "+std::to_string(state.roomIndex)+" seed "+std::to_string(state.roomSeed));
             host.codec.write(std::string(room_environment::settingName(plan.setting))+" / "+room_environment::formName(plan.form)+" / intent "+room_environment::traversalIntentName(plan.traversalIntent));
             std::ostringstream status;status<<"souls "<<state.player.souls<<" battery "<<std::fixed<<std::setprecision(1)<<state.player.battery;host.codec.write(status.str());
-            host.codec.write(std::string("mode ")+(state.rallyLab?"rally":(state.traversalLab?"traversal":(state.slopeLab?"slope":(state.roomInspector?"rooms":"game")))));break;}
-        case DeveloperCodecCommand::SoulSpawn:host.codec.write(host.game.debugSpawnStoredSoul()?"SOUL SPAWNED":"SOUL WALLET FULL");break;
-        case DeveloperCodecCommand::BatteryFull:host.game.debugFillBattery();host.codec.write("BATTERY FULL");break;
-        case DeveloperCodecCommand::EnemiesOn:host.game.debugSetEnemies(1);host.codec.write("ENEMIES ON");break;
-        case DeveloperCodecCommand::EnemiesOff:host.game.debugSetEnemies(0);host.codec.write("ENEMIES OFF");break;
-        case DeveloperCodecCommand::EnemiesToggle:host.codec.write(host.game.debugSetEnemies(-1)?"ENEMIES ON":"ENEMIES OFF");break;
-        case DeveloperCodecCommand::RoomNext:host.game.debugNextRoom();host.codec.write("ROOM NEXT");break;
-        case DeveloperCodecCommand::RoomReroll:host.game.debugRerollRoom();host.codec.write("ROOM REROLLED");break;
+            host.codec.write(std::string("mode ")+(state.testRun?"test / ":"normal / ")+(state.rallyLab?"rally":(state.traversalLab?"traversal":(state.slopeLab?"slope":(state.roomInspector?"rooms":"game")))));break;}
+        case DeveloperCodecCommand::SoulSpawn:markTest();host.codec.write(host.game.debugSpawnStoredSoul()?"SOUL SPAWNED":"SOUL WALLET FULL");break;
+        case DeveloperCodecCommand::BatteryFull:markTest();host.game.debugFillBattery();host.codec.write("BATTERY FULL");break;
+        case DeveloperCodecCommand::EnemiesOn:markTest();host.game.debugSetEnemies(1);host.codec.write("ENEMIES ON");break;
+        case DeveloperCodecCommand::EnemiesOff:markTest();host.game.debugSetEnemies(0);host.codec.write("ENEMIES OFF");break;
+        case DeveloperCodecCommand::EnemiesToggle:markTest();host.codec.write(host.game.debugSetEnemies(-1)?"ENEMIES ON":"ENEMIES OFF");break;
+        case DeveloperCodecCommand::RoomNext:markTest();host.game.debugNextRoom();host.codec.write("ROOM NEXT");break;
+        case DeveloperCodecCommand::RoomReroll:markTest();host.game.debugRerollRoom();host.codec.write("ROOM REROLLED");break;
         case DeveloperCodecCommand::CollidersShow:host.codec.showColliders=true;host.codec.write("COLLIDERS SHOWN");break;
         case DeveloperCodecCommand::CollidersHide:host.codec.showColliders=false;host.codec.write("COLLIDERS HIDDEN");break;
         case DeveloperCodecCommand::CollidersToggle:host.codec.showColliders=!host.codec.showColliders;host.codec.write(host.codec.showColliders?"COLLIDERS SHOWN":"COLLIDERS HIDDEN");break;
-        case DeveloperCodecCommand::PlaytestRally:host.game.debugStartRallyLab();host.codec.write("PLAYTEST RALLY");break;
-        case DeveloperCodecCommand::PlaytestTraversal:host.game.debugStartTraversalLab();host.codec.write("PLAYTEST TRAVERSAL");break;
-        case DeveloperCodecCommand::PlaytestSlope:host.game.debugStartSlopeLab();host.codec.write("PLAYTEST SLOPE");break;
-        case DeveloperCodecCommand::PlaytestRooms:host.game.debugStartRoomInspector();host.codec.write("PLAYTEST ROOMS");break;
-        case DeveloperCodecCommand::PlaytestField:host.game.debugStartFieldIslandFixture();host.codec.write("PLAYTEST FIELD FIXTURE");break;
-        case DeveloperCodecCommand::PlaytestTv:host.game.debugStartSecretTvTest(false);host.codec.write("PLAYTEST TV ENTRANCE");break;
-        case DeveloperCodecCommand::PlaytestTvEnter:host.game.debugStartSecretTvTest(true);host.codec.write("PLAYTEST TV ROOM");break;
+        case DeveloperCodecCommand::PlaytestRally:host.game.debugStartRallyLab();host.codec.write("PLAYTEST RALLY");markTest();break;
+        case DeveloperCodecCommand::PlaytestTraversal:host.game.debugStartTraversalLab();host.codec.write("PLAYTEST TRAVERSAL");markTest();break;
+        case DeveloperCodecCommand::PlaytestSlope:host.game.debugStartSlopeLab();host.codec.write("PLAYTEST SLOPE");markTest();break;
+        case DeveloperCodecCommand::PlaytestRooms:host.game.debugStartRoomInspector();host.codec.write("PLAYTEST ROOMS");markTest();break;
+        case DeveloperCodecCommand::PlaytestField:host.game.debugStartFieldIslandFixture();host.codec.write("PLAYTEST FIELD FIXTURE");markTest();break;
+        case DeveloperCodecCommand::PlaytestTv:host.game.debugStartSecretTvTest(false);host.codec.write("PLAYTEST TV ENTRANCE");markTest();break;
+        case DeveloperCodecCommand::PlaytestTvEnter:host.game.debugStartSecretTvTest(true);host.codec.write("PLAYTEST TV ROOM");markTest();break;
         case DeveloperCodecCommand::CaptureFrame:host.liveCaptureRequested=true;host.codec.write("CAPTURE QUEUED");break;
         case DeveloperCodecCommand::Lighting:{
             const auto command=parseLightingCommand(input);
@@ -1091,11 +1129,11 @@ void executeDeveloperCodec(HostState& host){
             }else if(command.kind==EnvironmentCommandKind::Catalog){
                 host.codec.write("0 field-open | 1 city-corridor");host.codec.write("2 city-courtyard | 3 city-canyon");host.codec.write("4 city-skyline | 5 sterile-corridor");host.codec.write("6 sterile-chamber | 7 coastal-shore");
             }else if(command.kind==EnvironmentCommandKind::Premise){
-                host.game.debugStartRoomInspector();host.game.debugStepRoomInspector(command.premise,false);host.codec.write(std::string("ENVIRONMENT ")+room_environment::premiseName(host.game.state().roomInspectorPremise));
+                host.game.debugStartRoomInspector();host.game.debugStepRoomInspector(command.premise,false);markTest();host.codec.write(std::string("ENVIRONMENT ")+room_environment::premiseName(host.game.state().roomInspectorPremise));
             }else if(command.kind==EnvironmentCommandKind::Seed){
-                host.game.debugStartGeneratedRoomFixture(command.seed,command.room);host.codec.write("ENVIRONMENT SEED "+std::to_string(command.seed)+" ROOM "+std::to_string(command.room));
-            }else if(command.kind==EnvironmentCommandKind::Next){host.game.debugNextRoom();host.codec.write("ENVIRONMENT NEXT");
-            }else if(command.kind==EnvironmentCommandKind::Reroll){host.game.debugRerollRoom();host.codec.write("ENVIRONMENT REROLLED");}
+                host.game.debugStartGeneratedRoomFixture(command.seed,command.room);markTest();host.codec.write("ENVIRONMENT SEED "+std::to_string(command.seed)+" ROOM "+std::to_string(command.room));
+            }else if(command.kind==EnvironmentCommandKind::Next){host.game.debugNextRoom();markTest();host.codec.write("ENVIRONMENT NEXT");
+            }else if(command.kind==EnvironmentCommandKind::Reroll){host.game.debugRerollRoom();markTest();host.codec.write("ENVIRONMENT REROLLED");}
             else{host.codec.write("INVALID ENVIRONMENT COMMAND");host.codec.write("environment show | catalog | premise NAME/0..7");host.codec.write("environment seed SEED [ROOM] | next | reroll");}
             break;
         }
@@ -1113,6 +1151,10 @@ void codecCharacterCallback(GLFWwindow* window,unsigned int codepoint){
 void dispatchKey(GLFWwindow* window, int key, int action, double menuTime) {
     HostState* host = stateFor(window);
     if (!host) return;
+    if(key==host->game.state().localSettings.keyboardBindings[8]){
+        host->terminalKeyHeld=action!=GLFW_RELEASE;
+        if(action==GLFW_RELEASE)host->game.hostMutableState().localSettings.terminalHeld=false;
+    }
     if(key==GLFW_KEY_F12&&action==GLFW_PRESS){host->liveCaptureRequested=true;return;}
     if(action==GLFW_PRESS&&host->playtestPolicy.automation)host->automationCaptureDelayFrames=8;
 #if DB_ENABLE_DEVELOPER_CONSOLE
@@ -1157,10 +1199,7 @@ if(host->codec.open){
         auto& state=host->game.hostMutableState();
         auto& terminal=state.localSettings;
 
-        const bool held=host->focused&&host->mouseCaptured&&
-            state.started&&!state.dead&&!state.attractMode&&
-            !state.uiPaused&&!state.upgradeMenu.active&&
-            glfwGetKey(window,terminal.keyboardBindings[8])==GLFW_PRESS;
+        const bool held=terminalAvailable(*host)&&host->terminalKeyHeld;
 
         const bool up=key==GLFW_KEY_UP;
         const bool down=key==GLFW_KEY_DOWN;
@@ -1168,24 +1207,11 @@ if(host->codec.open){
         const bool right=key==GLFW_KEY_RIGHT;
         const bool enter=key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER;
 
+        terminal.terminalHeld=held;
         if(held&&(up||down||left||right||enter)){
-            if((up||down)&&(action==GLFW_PRESS||action==GLFW_REPEAT)){
-                terminal.terminalSelection=
-                    (terminal.terminalSelection+5+(down?1:-1))%5;
-                host->audio.playMenuCue(false);
-            }
-
-            if(enter&&action==GLFW_PRESS){
-                const bool success =
-                    terminal.terminalSelection != 4 ||
-                    host->game.invokeSacrifice();
-
-                terminal.terminalLastExecuted =
-                    success ? terminal.terminalSelection : -2;
-
-                if(success) ++terminal.terminalExecutions;
-                host->audio.playMenuCue(success);
-            }
+            if((up||down)&&(action==GLFW_PRESS||action==GLFW_REPEAT))
+                moveTerminalSelection(*host,down?1:-1);
+            if(enter&&action==GLFW_PRESS)executeTerminalSelection(*host);
             return;
         }
     }
@@ -1266,6 +1292,13 @@ if(host->codec.open){
     }
 
     if(key==host->game.state().localSettings.keyboardBindings[8])return;
+    if((key==GLFW_KEY_F2||(key==GLFW_KEY_V&&gameKeyForGlfw(host->game.state().localSettings,key)<0))&&
+       action==GLFW_PRESS&&host->focused&&host->mouseCaptured&&host->game.state().started&&
+       !host->game.state().uiPaused&&!host->game.state().dead){
+        host->game.setKey(GAME_KEY_C,true);
+        host->game.setKey(GAME_KEY_C,false);
+        return;
+    }
     const int gameKey = gameKeyForGlfw(host->game.state().localSettings,key);
     if (gameKey >= 0) {
         host->game.setKey(gameKey, action != GLFW_RELEASE);
@@ -1408,6 +1441,8 @@ void windowFocusCallback(GLFWwindow* window, int focused) {
         resetGamepadHistory(*host);
     }
     if (!host->focused) {
+        host->terminalKeyHeld=false;
+        host->game.hostMutableState().localSettings.terminalHeld=false;
         if(!host->playtestPolicy.releaseCaptureOnFocusLoss()){
             host->restoreCaptureOnFocus=false;
             host->automationCaptureDelayFrames=std::max(host->automationCaptureDelayFrames,2);
@@ -2082,6 +2117,10 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
                 feet.leftContact,feet.rightContact,feet.leftLoad,feet.rightLoad,feet.recoveryUrgency,
                 body.disruption,body.supportContact,body.fallen?1:0,enemy.walkTarget.x,enemy.walkTarget.y,enemy.walkTarget.z);
         }
+        std::printf("AGENT_TERMINAL tick=%llu held=%d selection=%d executed=%d executions=%d sacrifice=%d first_person=%d test_run=%d\n",
+            static_cast<unsigned long long>(tick),state.localSettings.terminalHeld?1:0,state.localSettings.terminalSelection,
+            state.localSettings.terminalLastExecuted,static_cast<int>(state.localSettings.terminalExecutions),
+            state.progression.run.sacrificeLevel,state.camera.firstPerson?1:0,state.testRun?1:0);
         const auto selected=selectedPhoneElement(state);
         std::printf("AGENT_MENU tick=%llu paused=%d page=%d selection=%d count=%d action=%d graphics=%d shadows=%d close_requested=%d\n",
             static_cast<unsigned long long>(tick),state.uiPaused?1:0,static_cast<int>(state.localSettings.menuPage),
@@ -2118,6 +2157,8 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
         if(command.kind==agent_playtest::CommandKind::Key){
             const auto& k=command.key;
             const int key=k=="grave"?GLFW_KEY_GRAVE_ACCENT:
+                k=="c"?host.game.state().localSettings.keyboardBindings[8]:
+                k=="v"?GLFW_KEY_V:
                 k=="escape"?GLFW_KEY_ESCAPE:
                 k=="tab"?GLFW_KEY_TAB:
                 k=="enter"?GLFW_KEY_ENTER:
@@ -2126,7 +2167,7 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
                 k=="left"?GLFW_KEY_LEFT:GLFW_KEY_RIGHT;
             const int action=command.keyAction=="press"?GLFW_PRESS:
                 command.keyAction=="repeat"?GLFW_REPEAT:GLFW_RELEASE;
-            if(key!=GLFW_KEY_GRAVE_ACCENT&&!host.codec.open){
+            if(key!=GLFW_KEY_GRAVE_ACCENT&&!host.codec.open&&k!="c"&&k!="v"&&!host.terminalKeyHeld){
                 std::printf("AGENT_PLAYTEST_ERROR reason=codec_inactive\n");
                 std::fflush(stdout);
                 continue;
@@ -2744,7 +2785,8 @@ int main(int argc, char** argv) {
         roomInspectorSmoke,
         multiplayerTest,
         combatRenderStress,
-        combatCrowdStress
+        combatCrowdStress,
+        tvRoomTest||tvRoomEnter||traversalLab||slopeLab||rallyLab||roomInspector
     });
     if(hasArg(argc,argv,"--material-preview-dir")&&
        (!materialPreview||!*materialPreview||!isolatedPersistence||DB_STOREFRONT_RELEASE)){
@@ -3071,7 +3113,7 @@ int main(int argc, char** argv) {
 
     std::printf("Digital Breakdown desktop host running.\n");
     std::printf("Build identity: %s\n", desktopBuildIdentityLine().c_str());
-    std::printf("WASD move | Shift sprint | Space jump | Mouse look | Left mouse vacuum | F melee | Q shoot | C camera | Tab release mouse | Esc quit\n");
+    std::printf("WASD move | Shift sprint | Space jump | Mouse look | Left mouse vacuum | F melee | Q shoot | Hold C terminal | V/F2 camera | Tab release mouse | Esc quit\n");
 
     auto previous = std::chrono::steady_clock::now();
     double simulationAccumulator = 0.0;
@@ -3278,13 +3320,7 @@ int main(int argc, char** argv) {
             host.game.dismissAttractMode();setMouseCaptured(window,host,false);
         }
         auto& terminal=host.game.hostMutableState().localSettings;
-        const auto& terminalState=host.game.state();
-        terminal.terminalHeld=host.focused&&host.mouseCaptured&&
-            terminalState.started&&!terminalState.dead&&
-            !terminalState.attractMode&&!terminalState.uiPaused&&
-            !terminalState.upgradeMenu.active&&!host.codec.open&&
-            (glfwGetKey(window,terminal.keyboardBindings[8])==GLFW_PRESS||
-             gamepad.cameraPressed);
+        terminal.terminalHeld=terminalAvailable(host)&&(host.terminalKeyHeld||gamepad.cameraPressed);
 
         const bool leftMouseDown=glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         if(!leftMouseDown)host.suppressLeftMouseUntilRelease=false;
@@ -3302,7 +3338,7 @@ int main(int argc, char** argv) {
             gamepad.jumpPressed,
             gamepad.meleePressed,
             gamepad.shootPressed,
-            false
+            gamepad.cameraTogglePressed
         );
         if(captureDemo){
             const int f=captureFrames;
@@ -3387,7 +3423,7 @@ int main(int argc, char** argv) {
         const auto& settings=host.game.state().localSettings;
         const bool saveDirty=permanent.revision!=host.savedProgressionRevision||!samePersistentSettings(settings,host.savedSettings);
         const auto saveNow=std::chrono::steady_clock::now();
-        if(saveDirty&&saveNow>=host.nextSaveAttempt){
+        if(!isolatedPersistence&&!host.game.state().testRun&&saveDirty&&saveNow>=host.nextSaveAttempt){
             if(saveProgression(permanent,settings,host.progressionPath)){
                 host.savedProgressionRevision=permanent.revision;
                 host.savedSettings=settings;
@@ -3561,7 +3597,7 @@ int main(int argc, char** argv) {
         perfTrace.sample(host.game.state(),std::chrono::duration<double,std::milli>(frameEnd-frameBegin).count(),std::chrono::duration<double,std::milli>(updateEnd-updateBegin).count(),std::chrono::duration<double,std::milli>(audioEnd-audioBegin).count(),std::chrono::duration<double,std::milli>(renderEnd-renderBegin).count(),std::chrono::duration<double,std::milli>(frameEnd-swapBegin).count(),simulationSteps,droppedAccumulator);
     }
 
-    if(!isolatedPersistence){
+    if(!isolatedPersistence&&!host.game.state().testRun){
         const bool finalSaveOk=saveProgression(host.game.state().progression.permanent,host.game.state().localSettings,host.progressionPath);
         std::printf("Persistent save %s: %s\n",finalSaveOk?"written":"FAILED",host.progressionPath.string().c_str());
     }

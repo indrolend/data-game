@@ -11,6 +11,7 @@ struct DesktopPersistencePolicyInputs {
     bool multiplayerTest=false;
     bool combatRenderStress=false;
     bool combatCrowdStress=false;
+    bool unrestrictedLab=false;
 };
 
 constexpr bool isolatesPersistentSave(const DesktopPersistencePolicyInputs& inputs) noexcept {
@@ -19,5 +20,5 @@ constexpr bool isolatesPersistentSave(const DesktopPersistencePolicyInputs& inpu
     // needlessly exposes the real save to diagnostic code paths.
     return inputs.evidenceScenario||inputs.agentPlaytest||inputs.captureFrame||inputs.captureDemo||
         inputs.soulLifecycle||inputs.enemyMotion||inputs.roomInspectorSmoke||inputs.multiplayerTest||
-        inputs.combatRenderStress||inputs.combatCrowdStress;
+        inputs.combatRenderStress||inputs.combatCrowdStress||inputs.unrestrictedLab;
 }

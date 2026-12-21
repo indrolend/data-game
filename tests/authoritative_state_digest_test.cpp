@@ -49,6 +49,11 @@ int main(){
     *gameplay=first->state();gameplay->targets[0].armor-=0.5f;ok&=expect(dbnet::authoritativeStateDigest(*gameplay)!=base,"target_mutation");
     *gameplay=first->state();gameplay->roomIndex+=1;ok&=expect(dbnet::authoritativeStateDigest(*gameplay)!=base,"room_mutation");
     *gameplay=first->state();gameplay->progression.run.temporaryLevels[0]+=1;ok&=expect(dbnet::authoritativeStateDigest(*gameplay)!=base,"progression_mutation");
+    *gameplay=first->state();gameplay->progression.run.sacrificeLevel+=1;ok&=expect(dbnet::authoritativeStateDigest(*gameplay)!=base,"function_level");
+    *gameplay=first->state();++gameplay->progression.run.functionDropSerial;ok&=expect(dbnet::authoritativeStateDigest(*gameplay)!=base,"function_drop_serial");
+    *gameplay=first->state();++gameplay->flowerRandomState;ok&=expect(dbnet::authoritativeStateDigest(*gameplay)!=base,"flower_random_state");
+    *gameplay=first->state();gameplay->flowers[0].active=true;const auto flowerDigest=dbnet::authoritativeStateDigest(*gameplay);
+    gameplay->flowers[0].function=FunctionId::Sacrifice;ok&=expect(dbnet::authoritativeStateDigest(*gameplay)!=flowerDigest,"flower_kind");
     if(ok)std::printf("AUTHORITATIVE_STATE_DIGEST_OK digest=%s frames=240 presentation_isolated=1 gameplay_sensitive=1\n",hex.c_str());
     return ok?0:1;
 }

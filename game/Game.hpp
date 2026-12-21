@@ -794,6 +794,7 @@ struct GameState {
     bool dead = false;
     bool uiPaused = false;
     bool attractMode = false;
+    bool testRun = false; // Unrestricted run; permanent rewards are ineligible.
     bool rallyLab = false;
     bool traversalLab = false;
     bool slopeLab = false;

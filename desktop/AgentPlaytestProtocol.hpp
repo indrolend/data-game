@@ -73,7 +73,7 @@ inline Command parseCommand(const std::string& line) {
     }
     if (verb == "key") {
         static const std::unordered_set<std::string> keys{
-            "grave", "escape", "tab", "enter",
+            "grave", "escape", "tab", "enter", "c", "v",
             "up", "down", "left", "right"
         };
         if (!(stream >> result.key >> result.keyAction) ||

@@ -47,15 +47,15 @@ BulletState& soul(Game& game,std::uint64_t id=77) {
 
 int main(){
     bool ok=true;
-    Game wall;isolate(wall);auto& wb=soul(wall);wb.pos={14.70f,2.0f,0};wb.vel={12,0,0};
+    auto wallStorage=std::make_unique<Game>();Game& wall=*wallStorage;isolate(wall);auto& wb=soul(wall);wb.pos={14.70f,2.0f,0};wb.vel={12,0,0};
     SoulProjectileLifecycleAccess::bullets(wall,kDt);
     ok&=wb.alive&&!wb.dropped&&wb.vel.x<0&&speed(wb.vel)<12.1f&&speed(wb.vel)>8.0f&&wb.soul.id==77;
 
-    Game ceiling;isolate(ceiling);auto& cb=soul(ceiling);cb.pos={0,7.9f,0};cb.vel={0,12,0};
+    auto ceilingStorage=std::make_unique<Game>();Game& ceiling=*ceilingStorage;isolate(ceiling);auto& cb=soul(ceiling);cb.pos={0,7.9f,0};cb.vel={0,12,0};
     SoulProjectileLifecycleAccess::bullets(ceiling,kDt);
     ok&=cb.vel.y<0&&cb.alive&&cb.soul.id==77;
 
-    Game floor;isolate(floor);auto& fb=soul(floor);fb.pos={0,0.20f,0};fb.vel={0,-8,0};
+    auto floorStorage=std::make_unique<Game>();Game& floor=*floorStorage;isolate(floor);auto& fb=soul(floor);fb.pos={0,0.20f,0};fb.vel={0,-8,0};
     SoulProjectileLifecycleAccess::bullets(floor,kDt);
     ok&=fb.alive&&fb.dropped&&near(speed(fb.vel),0.0f)&&fb.soul.id==77;
 
@@ -116,14 +116,14 @@ int main(){
     SoulProjectileLifecycleAccess::bullets(*raisedEnemy,kDt);
     ok &= target.armor==armorAfterHighShot;
 
-    Game melee;isolate(melee);auto& mb=soul(melee);mb.pos={0,0.45f,-1.0f};mb.vel={0,0,1};
+    auto meleeStorage=std::make_unique<Game>();Game& melee=*meleeStorage;isolate(melee);auto& mb=soul(melee);mb.pos={0,0.45f,-1.0f};mb.vel={0,0,1};
     auto& ms=melee.fixtureMutableState();ms.player.pos={0,0.08f,0};ms.phoneTransform.position={0,0.45f,0};
     ms.camera.forward=normalized(Vec3{0,0.25f,-1});
     ms.meleeVisual=MeleeVisualState{};ms.meleeVisual.direction={0,0,-1};ms.meleeVisual.range=2.0f;ms.meleeVisual.hitRadius=0.6f;
     const int meleeHits=SoulProjectileLifecycleAccess::melee(melee);
     ok&=meleeHits==1&&mb.vel.z<0&&mb.vel.y>0&&speed(mb.vel)>22.0f&&speed(mb.vel)<26.0f&&mb.contactCooldown>0;
 
-    Game lunge;isolate(lunge);auto& lb=soul(lunge);lb.pos={0,0.45f,-0.2f};lb.vel={0,0,1};
+    auto lungeStorage=std::make_unique<Game>();Game& lunge=*lungeStorage;isolate(lunge);auto& lb=soul(lunge);lb.pos={0,0.45f,-0.2f};lb.vel={0,0,1};
     auto& ls=lunge.fixtureMutableState();ls.player.pos={0,0.08f,0};ls.phoneTransform.position={0,0.45f,-0.4f};
     ls.camera.forward=normalized(Vec3{0,0.35f,-1});
     ls.meleeVisual=MeleeVisualState{};ls.meleeVisual.direction={0,0,-1};ls.meleeVisual.locomotionLunge=true;
@@ -131,37 +131,37 @@ int main(){
     const int lungeHits=SoulProjectileLifecycleAccess::melee(lunge);
     ok&=lungeHits==1&&lb.vel.z<0&&lb.vel.y>0&&speed(lb.vel)>33.0f&&ls.hud.criticalHitPulse>0.9f;
 
-    Game forgiving;isolate(forgiving);auto& forgivingBullet=soul(forgiving,992);forgivingBullet.pos={0.88f,0.45f,-1.0f};forgivingBullet.vel={0,0,1};
+    auto forgivingStorage=std::make_unique<Game>();Game& forgiving=*forgivingStorage;isolate(forgiving);auto& forgivingBullet=soul(forgiving,992);forgivingBullet.pos={0.88f,0.45f,-1.0f};forgivingBullet.vel={0,0,1};
     auto& forgivingState=forgiving.fixtureMutableState();forgivingState.player.pos={0,0.08f,0};forgivingState.phoneTransform.position={0,0.45f,0};forgivingState.camera.forward={0,0,-1};
     forgivingState.meleeVisual=MeleeVisualState{};forgivingState.meleeVisual.direction={0,0,-1};forgivingState.meleeVisual.range=2.0f;forgivingState.meleeVisual.hitRadius=0.6f;
     ok&=SoulProjectileLifecycleAccess::melee(forgiving)==1&&forgivingBullet.vel.z<0;
 
-    Game flight;isolate(flight);auto& flightBullet=soul(flight,993);flightBullet.pos={0,0.95f,0};flightBullet.vel={0,2.0f,-25.0f};
+    auto flightStorage=std::make_unique<Game>();Game& flight=*flightStorage;isolate(flight);auto& flightBullet=soul(flight,993);flightBullet.pos={0,0.95f,0};flightBullet.vel={0,2.0f,-25.0f};
     int airborneFrames=0;while(airborneFrames<180&&flightBullet.alive&&!flightBullet.dropped){SoulProjectileLifecycleAccess::bullets(flight,kDt);++airborneFrames;}
     ok&=flightBullet.dropped&&airborneFrames>=45;
 
-    Game recovery;isolate(recovery);auto& rb=soul(recovery,991);rb.pos={0,1.0f,0.35f};rb.dropped=true;
+    auto recoveryStorage=std::make_unique<Game>();Game& recovery=*recoveryStorage;isolate(recovery);auto& rb=soul(recovery,991);rb.pos={0,1.0f,0.35f};rb.dropped=true;
     auto& rs=recovery.fixtureMutableState();rs.vacuum.active=true;rs.phoneTransform.vacuumPullPoint={0,1.0f,0};rs.phoneTransform.screenNormal={0,0,1};
     SoulProjectileLifecycleAccess::bullets(recovery,kDt);
     ok&=!rb.alive&&rs.player.souls==1&&rs.player.storedSouls[0].id==991&&rs.player.storedSouls[0].originRoom==4;
 
-    Game replayA;Game replayB;isolate(replayA);isolate(replayB);
+    auto replayAStorage=std::make_unique<Game>();Game& replayA=*replayAStorage;auto replayBStorage=std::make_unique<Game>();Game& replayB=*replayBStorage;isolate(replayA);isolate(replayB);
     auto& a=soul(replayA,1234);auto& b=soul(replayB,1234);a.pos=b.pos={14.7f,2.0f,0};a.vel=b.vel={9,3,-2};
     for(int i=0;i<90;++i){SoulProjectileLifecycleAccess::bullets(replayA,kDt);SoulProjectileLifecycleAccess::bullets(replayB,kDt);}
     ok&=a.alive==b.alive&&a.dropped==b.dropped&&a.soul.id==b.soul.id&&near(a.pos.x,b.pos.x)&&near(a.pos.y,b.pos.y)&&near(a.pos.z,b.pos.z)&&near(a.vel.x,b.vel.x)&&near(a.vel.y,b.vel.y)&&near(a.vel.z,b.vel.z);
 
-    Game xFace;isolate(xFace);box(xFace,0,{0,1,0},{2,2,2});auto& xb=soul(xFace,481);xb.pos={-2,1,0};xb.vel={90,0,0};SoulProjectileLifecycleAccess::bullets(xFace,1.0f/30.0f);
+    auto xFaceStorage=std::make_unique<Game>();Game& xFace=*xFaceStorage;isolate(xFace);box(xFace,0,{0,1,0},{2,2,2});auto& xb=soul(xFace,481);xb.pos={-2,1,0};xb.vel={90,0,0};SoulProjectileLifecycleAccess::bullets(xFace,1.0f/30.0f);
     ok&=xb.alive&&!xb.dropped&&xb.vel.x<0&&xb.soul.id==481;
     const float xAfter=xb.pos.x;for(int i=0;i<4;++i)SoulProjectileLifecycleAccess::bullets(xFace,kDt);
     ok&=xb.vel.x<0&&xb.pos.x<xAfter;
 
-    Game zFace;isolate(zFace);box(zFace,0,{0,1,0},{2,2,2});auto& zb=soul(zFace,482);zb.pos={0,1,-2};zb.vel={0,0,90};SoulProjectileLifecycleAccess::bullets(zFace,1.0f/30.0f);
+    auto zFaceStorage=std::make_unique<Game>();Game& zFace=*zFaceStorage;isolate(zFace);box(zFace,0,{0,1,0},{2,2,2});auto& zb=soul(zFace,482);zb.pos={0,1,-2};zb.vel={0,0,90};SoulProjectileLifecycleAccess::bullets(zFace,1.0f/30.0f);
     ok&=zb.alive&&!zb.dropped&&zb.vel.z<0&&zb.soul.id==482;
 
-    Game top;isolate(top);box(top,0,{0,1,0},{2,2,2});auto& tb=soul(top,483);tb.pos={0,3,0};tb.vel={0,-90,0};SoulProjectileLifecycleAccess::bullets(top,1.0f/30.0f);
+    auto topStorage=std::make_unique<Game>();Game& top=*topStorage;isolate(top);box(top,0,{0,1,0},{2,2,2});auto& tb=soul(top,483);tb.pos={0,3,0};tb.vel={0,-90,0};SoulProjectileLifecycleAccess::bullets(top,1.0f/30.0f);
     ok&=tb.alive&&tb.dropped&&tb.soul.id==483&&near(speed(tb.vel),0.0f);
 
-    Game playground;playground.debugStartRoomInspector();playground.debugStepRoomInspector(1,false);
+    auto playgroundStorage=std::make_unique<Game>();Game& playground=*playgroundStorage;playground.debugStartRoomInspector();playground.debugStepRoomInspector(1,false);
     for(int attempt=0;attempt<64&&room_environment::roomPlan(playground.state().roomSeed,playground.state().roomIndex).traversalIntent!=room_environment::RoomTraversalIntent::Playground;++attempt)playground.debugStepRoomInspector(0,true);
     auto& ps=playground.fixtureMutableState();for(auto& target:ps.targets)target.alive=false;for(auto& bullet:ps.bullets)bullet=BulletState{};
     const auto playgroundPlan=room_environment::roomPlan(ps.roomSeed,ps.roomIndex);const int playgroundCollider=playgroundPlan.obstacleCount;const RoomCollider& platform=ps.roomColliders[playgroundCollider];

@@ -963,8 +963,20 @@ std::uint64_t visualStateHash(const WorldSnapshot& s){
 }
 
 std::uint64_t authoritativeStateDigest(const GameState& state){
-  return authoritativeStateHash(captureWorld(
+  const auto world=authoritativeStateHash(captureWorld(
       state,capturePlayers(state),static_cast<std::uint32_t>(std::max(0,state.frame))));
+  // Solo-only function economy is not part of the multiplayer wire snapshot.
+  // Keep the network hash unchanged and extend the native solo state witness.
+  if(state.multiplayer.enabled)return world;
+  StableHash h;
+  h.u64(world);
+  h.i32(state.progression.run.sacrificeLevel);
+  h.u32(state.progression.run.functionDropSerial);
+  h.u32(state.flowerRandomState);
+  h.boolean(state.testRun);
+  for(const auto& flower:state.flowers)if(flower.active)
+      h.byte(static_cast<std::uint8_t>(flower.function));
+  return h.value;
 }
 
 std::string authoritativeStateDigestHex(const GameState& state){
