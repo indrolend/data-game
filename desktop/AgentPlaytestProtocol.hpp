@@ -11,7 +11,7 @@ inline constexpr int SchemaVersion = 4;
 inline constexpr int MaximumStepFrames = 120;
 inline constexpr std::size_t MaximumCommandBytes = 1024;
 
-enum class CommandKind : unsigned char { Invalid, Observe, State, Step, Reset, Quit, Menu, Key };
+enum class CommandKind : unsigned char { Invalid, Observe, State, Step, Reset, Quit, Menu, Key, Codec };
 
 struct StepInput {
     int frames = 1;
@@ -37,6 +37,7 @@ struct Command {
     int menuFrames = 1;
     std::string key;
     std::string keyAction;
+    std::string codecCommand;
     std::string error;
 };
 
@@ -69,6 +70,14 @@ inline Command parseCommand(const std::string& line) {
         result.kind = verb == "observe" ? CommandKind::Observe
             : verb == "state" ? CommandKind::State
             : (verb == "reset" ? CommandKind::Reset : CommandKind::Quit);
+        return result;
+    }
+    if(verb=="codec"){
+        std::getline(stream>>std::ws,result.codecCommand);
+        if(result.codecCommand.empty()||result.codecCommand.size()>96){
+            result.error="invalid_codec_command";return result;
+        }
+        result.kind=CommandKind::Codec;
         return result;
     }
     if (verb == "key") {

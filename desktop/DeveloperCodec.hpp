@@ -13,7 +13,7 @@ enum class DeveloperCodecCommand : unsigned char {
     CollidersShow, CollidersHide, CollidersToggle,
     PlaytestRally, PlaytestTraversal, PlaytestSlope, PlaytestRooms,
     PlaytestField, PlaytestTv, PlaytestTvEnter, CaptureFrame,
-    Lighting, Shadow, Environment
+    Lighting, Shadow, Environment, FunctionSacrifice
 };
 
 struct DeveloperCodecQuickAction { const char* label;const char* command; };
@@ -74,6 +74,7 @@ inline DeveloperCodecParseResult parseDeveloperCodecCommand(const std::string& i
     if(exact("help"))return {DeveloperCodecCommand::Help,true};
     if(exact("state"))return {DeveloperCodecCommand::State,true};
     if(exact("soul","spawn"))return {DeveloperCodecCommand::SoulSpawn,true};
+    if(exact("function","sacrifice"))return {DeveloperCodecCommand::FunctionSacrifice,true};
     if(exact("battery","full"))return {DeveloperCodecCommand::BatteryFull,true};
     if(exact("enemies","on"))return {DeveloperCodecCommand::EnemiesOn,true};
     if(exact("enemies","off"))return {DeveloperCodecCommand::EnemiesOff,true};
@@ -94,7 +95,7 @@ inline DeveloperCodecParseResult parseDeveloperCodecCommand(const std::string& i
     if(words[0]=="lighting")return {DeveloperCodecCommand::Lighting,true};
     if(words[0]=="shadow")return {DeveloperCodecCommand::Shadow,true};
     if(words[0]=="environment")return {DeveloperCodecCommand::Environment,true};
-    const bool known=words[0]=="help"||words[0]=="state"||words[0]=="soul"||words[0]=="battery"||words[0]=="enemies"||words[0]=="room"||words[0]=="colliders"||words[0]=="playtest"||words[0]=="capture"||words[0]=="lighting"||words[0]=="shadow"||words[0]=="environment";
+    const bool known=words[0]=="help"||words[0]=="state"||words[0]=="soul"||words[0]=="battery"||words[0]=="function"||words[0]=="enemies"||words[0]=="room"||words[0]=="colliders"||words[0]=="playtest"||words[0]=="capture"||words[0]=="lighting"||words[0]=="shadow"||words[0]=="environment";
     return {DeveloperCodecCommand::Invalid,known};
 }
 

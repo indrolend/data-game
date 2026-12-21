@@ -14,6 +14,8 @@ int main(){
     const bool ok=closedAccepts&&openSuppresses&&closeRestores&&
         parseDeveloperCodecCommand("help").command==DeveloperCodecCommand::Help&&
         parseDeveloperCodecCommand("soul spawn").command==DeveloperCodecCommand::SoulSpawn&&
+        parseDeveloperCodecCommand("function sacrifice").command==DeveloperCodecCommand::FunctionSacrifice&&
+        parseDeveloperCodecCommand("function sacrifice extra").command==DeveloperCodecCommand::Invalid&&
         parseDeveloperCodecCommand("playtest rally").command==DeveloperCodecCommand::PlaytestRally&&
         parseDeveloperCodecCommand("playtest slope").command==DeveloperCodecCommand::PlaytestSlope&&
         parseDeveloperCodecCommand("playtest field").command==DeveloperCodecCommand::PlaytestField&&

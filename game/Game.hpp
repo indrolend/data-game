@@ -888,6 +888,7 @@ public:
     void setNetworkRoom(const char* code, const char* status, bool connected);
     void setPersistentProgression(std::int64_t tokens, int shotLevel, int lungeLevel, int attackLevel, std::uint64_t lifetimeRoomsCleared=0, int bestRoomCleared=0);
     bool invokeSacrifice();
+    bool debugInstallSacrifice();
     bool chooseTemporaryUpgrade(int track);
     bool purchasePermanentUpgrade(int track);
     void setNetworkPeerActive(int playerId, bool active);
@@ -997,6 +998,7 @@ private:
     bool feedSupplementalBattery(float amount);
     void clearActivePowerups();
     void addFlowerPowerupStack(float amount);
+    void acquireSacrifice();
     float nextFlowerRandom();
     void spawnFlowerPowerup(float x, float y, float z);
     void registerMeleeBatteryHit(int hitCount);

@@ -1056,7 +1056,7 @@ void executeDeveloperCodec(HostState& host){
     };
     const auto invalid=[&](){host.codec.write(parsed.recognizedVerb?"INVALID ARGUMENTS":"UNKNOWN COMMAND");host.codec.write("type: help");};
     switch(parsed.command){
-        case DeveloperCodecCommand::Help:host.codec.write("state | capture frame | soul spawn | battery full");host.codec.write("enemies on/off/toggle | room next/reroll");host.codec.write("colliders show/hide/toggle");host.codec.write("playtest rally/traversal/slope/rooms/field/tv/tv-enter");host.codec.write("environment | lighting | shadow inspectors");break;
+        case DeveloperCodecCommand::Help:host.codec.write("state | capture frame | soul spawn | battery full");host.codec.write("function sacrifice (test install)");host.codec.write("enemies on/off/toggle | room next/reroll");host.codec.write("colliders show/hide/toggle");host.codec.write("playtest rally/traversal/slope/rooms/field/tv/tv-enter");host.codec.write("environment | lighting | shadow inspectors");break;
         case DeveloperCodecCommand::State:{
             const auto& state=host.game.state();const auto& build=desktopBuildIdentity();const auto plan=room_environment::roomPlan(state.roomSeed,state.roomIndex);
             host.codec.write("build "+build.commitShort+"  version "+build.humanVersion);
@@ -1065,6 +1065,9 @@ void executeDeveloperCodec(HostState& host){
             std::ostringstream status;status<<"souls "<<state.player.souls<<" battery "<<std::fixed<<std::setprecision(1)<<state.player.battery;host.codec.write(status.str());
             host.codec.write(std::string("mode ")+(state.testRun?"test / ":"normal / ")+(state.rallyLab?"rally":(state.traversalLab?"traversal":(state.slopeLab?"slope":(state.roomInspector?"rooms":"game")))));break;}
         case DeveloperCodecCommand::SoulSpawn:markTest();host.codec.write(host.game.debugSpawnStoredSoul()?"SOUL SPAWNED":"SOUL WALLET FULL");break;
+        case DeveloperCodecCommand::FunctionSacrifice:
+            host.codec.write(host.game.debugInstallSacrifice()?"SACRIFICE INSTALLED / TEST RUN":"FUNCTION UNAVAILABLE");
+            break;
         case DeveloperCodecCommand::BatteryFull:markTest();host.game.debugFillBattery();host.codec.write("BATTERY FULL");break;
         case DeveloperCodecCommand::EnemiesOn:markTest();host.game.debugSetEnemies(1);host.codec.write("ENEMIES ON");break;
         case DeveloperCodecCommand::EnemiesOff:markTest();host.game.debugSetEnemies(0);host.codec.write("ENEMIES OFF");break;
@@ -2154,6 +2157,19 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
         if(command.kind==agent_playtest::CommandKind::Quit){std::printf("AGENT_PLAYTEST_QUIT tick=%llu\n",static_cast<unsigned long long>(tick));std::fflush(stdout);return 0;}
         if(command.kind==agent_playtest::CommandKind::Observe){observe();continue;}
         if(command.kind==agent_playtest::CommandKind::State){observe(false);continue;}
+        if(command.kind==agent_playtest::CommandKind::Codec){
+#if DB_ENABLE_DEVELOPER_CONSOLE
+            if(host.codec.open){
+                host.codec.input=command.codecCommand;
+                executeDeveloperCodec(host);
+                ++menuRevision;
+                observe(false);
+                continue;
+            }
+#endif
+            std::printf("AGENT_PLAYTEST_ERROR reason=codec_inactive\n");
+            std::fflush(stdout);continue;
+        }
         if(command.kind==agent_playtest::CommandKind::Key){
             const auto& k=command.key;
             const int key=k=="grave"?GLFW_KEY_GRAVE_ACCENT:
@@ -2173,6 +2189,7 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
                 continue;
             }
             dispatchKey(window,key,action,tick*SIMULATION_STEP_SECONDS);
+            ++menuRevision;
             observe(false);
             continue;
         }
@@ -2206,7 +2223,7 @@ int runAgentPlaytest(GLFWwindow* window,HostState& host,const std::filesystem::p
             if(glfwWindowShouldClose(window))return 0;
             continue;
         }
-        if(command.kind==agent_playtest::CommandKind::Reset){host.game.reset();tick=0;menuRevision=0;dbmenu::resetMenuRepeat(host.keyboardVerticalMenuRepeat);observe();continue;}
+        if(command.kind==agent_playtest::CommandKind::Reset){host.game.reset();tick=0;++menuRevision;host.terminalKeyHeld=false;dbmenu::resetMenuRepeat(host.keyboardVerticalMenuRepeat);observe();continue;}
         for(int frame=0;frame<command.step.frames;++frame){
             host.game.setTouchControls(command.step.moveX,command.step.moveZ,frame==0?command.step.lookX:0.0f,frame==0?command.step.lookY:0.0f,
                 command.step.vacuum,command.step.sprint,frame==0&&command.step.jump,frame==0&&command.step.melee,frame==0&&command.step.shoot,frame==0&&command.step.camera);

@@ -26,7 +26,11 @@ int main() {
         && parseCommand("key invalid press").kind == CommandKind::Invalid
         && parseCommand("key grave invalid").kind == CommandKind::Invalid
         && parseCommand("key grave").kind == CommandKind::Invalid
-        && parseCommand("key grave press extra").kind == CommandKind::Invalid;
+        && parseCommand("key grave press extra").kind == CommandKind::Invalid
+        && parseCommand("key c press").kind == CommandKind::Key
+        && parseCommand("key v press").kind == CommandKind::Key
+        && parseCommand("codec function sacrifice").kind == CommandKind::Codec
+        && parseCommand("codec").kind == CommandKind::Invalid;
     const bool schema = SchemaVersion == 4;
     const bool rejected = parseCommand("step frames=0").kind == CommandKind::Invalid
         && parseCommand("step frames=121").kind == CommandKind::Invalid

@@ -988,10 +988,7 @@ void Game::updateFlowerPowerups(float dt) {
         const bool vacuumCapture=vacuumOffered&&length(state_.phoneTransform.vacuumPullPoint-flowerWorld)<=FLOWER_VACUUM_CAPTURE_RADIUS;
         if (bodyContact||vacuumCapture) {
             if (flower.function == FunctionId::Sacrifice) {
-                auto& level = state_.progression.run.sacrificeLevel;
-                level = std::min(10, level + 1);
-                state_.phoneDisplay.powerPulse = 1.0f;
-                setEnergyTicker("+ SACRIFICE",2);
+                acquireSacrifice();
             } else {
                 addFlowerPowerupStack(FLOWER_PICKUP_VALUE);
             }
@@ -1139,6 +1136,20 @@ bool Game::spendBattery(float amount,BatteryReason reason) {
         triggerRunDeath();
         return false;
     }
+    return true;
+}
+
+void Game::acquireSacrifice(){
+    auto& level=state_.progression.run.sacrificeLevel;
+    level=std::min(10,level+1);
+    state_.phoneDisplay.powerPulse=1.0f;
+    setEnergyTicker("+ SACRIFICE",2);
+}
+
+bool Game::debugInstallSacrifice(){
+    if(state_.multiplayer.enabled)return false;
+    state_.testRun=true;
+    acquireSacrifice();
     return true;
 }
 
