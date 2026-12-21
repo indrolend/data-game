@@ -492,7 +492,6 @@ struct MenuFontAtlas {
     }
 };
 
-MenuFontAtlas terminalFont;
 MenuFontAtlas menuRegularFont;
 MenuFontAtlas menuSemiboldFont;
 MenuFontAtlas menuVariantFonts[6];
@@ -708,11 +707,6 @@ unsigned int compileStaticModel(const StaticModelData& model, bool shadow = fals
 bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std::filesystem::path& materialPreview) {
     tvGifWall_.load(root.parent_path()/"tv-gifs");
     const std::filesystem::path fontRoot = root.parent_path() / "fonts";
-#ifdef _WIN32
-    terminalFont.load(std::filesystem::path("C:/Windows/Fonts/consola.ttf"));
-#elif defined(__APPLE__)
-    terminalFont.load(std::filesystem::path("/System/Library/Fonts/Monaco.ttf"));
-#endif
     const bool menuRegularLoaded = menuRegularFont.load(fontRoot / "SourceSans3-Regular.ttf");
     const bool menuSemiboldLoaded = menuSemiboldFont.load(fontRoot / "SourceSans3-Semibold.ttf");
     if(!menuRegularLoaded || !menuSemiboldLoaded){
@@ -1104,42 +1098,6 @@ float cpuTextWidth(const std::string& text, float px, bool semibold = false) {
 void cpuText(CpuCanvas& canvas, const std::string& text, float x, float baseline, float px, float r, float g, float b, float a, bool semibold = false, bool centered = false) {
     const MenuFontAtlas& font = cpuMenuFont(semibold);
     float pen = centered ? x - cpuTextWidth(text, px, semibold) * 0.5f : x;
-    const float scale = stbtt_ScaleForPixelHeight(&font.info, px);
-    int previous = 0;
-    for (unsigned char c : text) {
-        int advance = 0, bearing = 0;
-        stbtt_GetCodepointHMetrics(&font.info, c, &advance, &bearing);
-        if (previous) pen += static_cast<float>(stbtt_GetCodepointKernAdvance(&font.info, previous, c)) * scale;
-        int bw = 0, bh = 0, xoff = 0, yoff = 0;
-        unsigned char* bitmap = stbtt_GetCodepointBitmap(&font.info, scale, scale, c, &bw, &bh, &xoff, &yoff);
-        if (bw > 0 && bh > 0) {
-            const int dstX = static_cast<int>(std::floor(pen)) + xoff;
-            const int dstY = static_cast<int>(std::floor(baseline)) + yoff;
-            for (int yy = 0; yy < bh; ++yy) {
-                const int py = dstY + yy;
-                if (py < 0 || py >= canvas.h) continue;
-                for (int xx = 0; xx < bw; ++xx) {
-                    const int pxOut = dstX + xx;
-                    if (pxOut < 0 || pxOut >= canvas.w) continue;
-                    const float alpha = (static_cast<float>(bitmap[yy * bw + xx]) / 255.0f) * clampf(a, 0.0f, 1.0f);
-                    const int at = (py * canvas.w + pxOut) * 4;
-                    canvas.pixels[at + 0] = static_cast<unsigned char>(static_cast<float>(canvas.pixels[at + 0]) * (1.0f - alpha) + r * 255.0f * alpha);
-                    canvas.pixels[at + 1] = static_cast<unsigned char>(static_cast<float>(canvas.pixels[at + 1]) * (1.0f - alpha) + g * 255.0f * alpha);
-                    canvas.pixels[at + 2] = static_cast<unsigned char>(static_cast<float>(canvas.pixels[at + 2]) * (1.0f - alpha) + b * 255.0f * alpha);
-                    canvas.pixels[at + 3] = 255;
-                }
-            }
-        }
-        stbtt_FreeBitmap(bitmap, nullptr);
-        pen += static_cast<float>(advance) * scale;
-        previous = c;
-    }
-}
-
-void cpuTerminalText(CpuCanvas& canvas, const std::string& text, float x, float baseline, float px, float r, float g, float b, float a, bool semibold = false, bool centered = false) {
-    const MenuFontAtlas& font = terminalFont;
-    if (!font.cpuReady) return;
-    float pen = x;
     const float scale = stbtt_ScaleForPixelHeight(&font.info, px);
     int previous = 0;
     for (unsigned char c : text) {
@@ -1611,63 +1569,48 @@ void renderPhoneDisplayPixels(const GameState& state, const DeveloperCodecState*
         const int selected=state.localSettings.terminalSelection%5;
         const char* names[]={"accuracy","relay","guard","rebound","sacrifice"};
 
-#ifdef _WIN32
-        cpuClear(canvas,0.047f,0.047f,0.047f,1.0f);
-        const std::string prompt="PS DATA:\\run> ";
-        const std::string command="Get-Variable ";
-#else
-        cpuClear(canvas,0.025f,0.025f,0.025f,1.0f);
-        const std::string prompt="data@phone:~$ ";
-        const std::string command="echo \"$";
-#endif
-
-        float y=92.0f;
+        cpuClear(canvas,0.035f,0.045f,0.042f,1.0f);
+        const std::string prompt="data> ";
+        float y=86.0f;
         const auto line=[&](const std::string& value,
                             float red=0.88f,float green=0.88f,float blue=0.88f){
-            cpuTerminalText(canvas,value,42.0f,y,32.0f,
-                            red,green,blue,1.0f);
-            y+=49.0f;
+            cpuText(canvas,value,42.0f,y,52.0f,red,green,blue,1.0f,true);
+            y+=69.0f;
         };
-
-#ifdef _WIN32
-        line("PowerShell");
-        line(prompt+"Get-Function",0.92f,0.86f,0.48f);
-#else
-        line("DATA / bash");
+        const auto number=[](float value){
+            char text[24]{};
+            std::snprintf(text,sizeof(text),"%.2f",value);
+            return std::string(text);
+        };
         line(prompt+"functions",0.50f,0.90f,0.64f);
-#endif
         y+=22.0f;
 
         for(int i=0;i<5;++i){
             if(i==selected)
-                cpuRect(canvas,34.0f,y-34.0f,652.0f,44.0f,
+                cpuRect(canvas,34.0f,y-52.0f,652.0f,65.0f,
                         0.16f,0.20f,0.23f,1.0f);
             line(std::string(i==selected?"> ":"  ")+names[i]+
                 (i==4 && run.sacrificeLevel==0?" [locked]":""));
         }
 
         y+=40.0f;
-#ifdef _WIN32
-        line(prompt+command+names[selected],0.92f,0.86f,0.48f);
-#else
-        line(prompt+command+names[selected]+"\"",0.50f,0.90f,0.64f);
-#endif
+        line(prompt+names[selected],0.50f,0.90f,0.64f);
         y+=20.0f;
 
         switch(selected){
             case 0:
                 line("stacks = "+std::to_string(run.accuracyStacks));
-                line("factor = "+std::to_string(run.accuracyMultiplier));
+                line("factor = "+number(run.accuracyMultiplier));
                 break;
             case 1:
                 line("primer = "+std::to_string(run.relayPrimerStacks));
-                line("timer = "+std::to_string(run.relayPrimerTimer));
+                line("timer = "+number(run.relayPrimerTimer));
                 break;
             case 2:
-                line("timer = "+std::to_string(run.impactGuardTimer));
+                line("timer = "+number(run.impactGuardTimer));
                 break;
             case 3:
-                line("timer = "+std::to_string(run.lungeReboundTimer));
+                line("timer = "+number(run.lungeReboundTimer));
                 break;
             case 4:
                 line("level = "+std::to_string(run.sacrificeLevel));
@@ -3914,7 +3857,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     const bool developerPhoneOverlay=false;
     const GLboolean phoneDepthWasEnabled=developerPhoneOverlay?glIsEnabled(GL_DEPTH_TEST):GL_FALSE;
     if(developerPhoneOverlay)glDisable(GL_DEPTH_TEST);
-    if (developerPhoneOverlay || state.phoneVisual.visible || state.upgradeMenu.active) {
+    if (developerPhoneOverlay || state.phoneVisual.visible || state.upgradeMenu.active || state.localSettings.terminalHeld) {
         const Vec3 phonePos=framePhone_.position;
         const auto& pv=state.phoneVisual;
         const Quat phoneOrientation=framePhone_.orientation;
