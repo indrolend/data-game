@@ -115,6 +115,43 @@ bool near(double actual, double expected, double tolerance) {
     return std::fabs(actual - expected) <= tolerance;
 }
 
+bool soulCubeRespectsIslandSurface() {
+    data_engine::DataEngine engine;
+    engine.startGeneratedScenario(8, 12);
+    auto checkpoint = engine.checkpoint();
+    auto& state = checkpoint.game.state;
+    const auto plan = room_environment::roomPlan(state.roomSeed, state.roomIndex);
+    const auto footprint = room_environment::roomGroundFootprint(plan, state.roomSeed, state.roomIndex);
+    auto& bullet = state.bullets[0];
+    bullet.alive = true;
+    bullet.life = 5.0f;
+    bullet.pos = {footprint.halfWidth + 0.4f, -0.30f, 0.0f};
+    bullet.vel = {-42.0f, -1.0f, 0.0f};
+    engine.restore(checkpoint);
+    engine.step({});
+    const auto inside = engine.checkpoint().game.state.bullets[0];
+    engine.step({});
+    const auto below = engine.checkpoint().game.state.bullets[0];
+    auto recovered = below;
+    for (int tick = 0; tick < 120 && recovered.alive && !recovered.dropped; ++tick) {
+        engine.step({});
+        recovered = engine.checkpoint().game.state.bullets[0];
+    }
+
+    bullet.pos = {0.0f, 0.4f, 8.0f};
+    bullet.vel = {0.0f, -20.0f, 0.0f};
+    engine.restore(checkpoint);
+    engine.step({});
+    const auto landing = engine.checkpoint().game.state.bullets[0];
+    const bool ok = inside.alive && inside.pos.x < footprint.halfWidth &&
+        inside.pos.y < 0.0f && below.alive && !below.dropped &&
+        below.pos.y < inside.pos.y && recovered.alive && recovered.dropped &&
+        std::fabs(recovered.pos.x) < 0.01f && landing.alive && landing.dropped;
+    std::printf("SOUL_SURFACE_%s edge_y=%.3f next_y=%.3f next_dropped=%d recovered=%d landing_dropped=%d\n",
+        ok ? "PASS" : "FAIL", inside.pos.y, below.pos.y, below.dropped, recovered.dropped, landing.dropped);
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -171,5 +208,5 @@ int main() {
         replayIdentical ? "IDENTICAL" : "DIFFERENT");
 
     if (!ok) std::fprintf(stderr, "EXPERIMENT_003_FAIL causal_contract\n");
-    return ok ? 0 : 1;
+    return soulCubeRespectsIslandSurface() && ok ? 0 : 1;
 }

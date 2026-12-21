@@ -124,11 +124,10 @@ if (baseHead) {
   };
 }
 
-// `native/` is the supported Godot GDExtension adapter over the authoritative
-// C++ game. Only the retired parallel desktop authority remains forbidden.
+// Desktop is the authoritative presentation host.
 const legacyRoots = paths.filter((file) => /^native-desktop\//.test(file));
 const mutableStateRules = [
-  { method: "hostMutableState", allowed: /^(desktop|native)\// },
+  { method: "hostMutableState", allowed: /^desktop\// },
   { method: "replicationMutableState", allowed: /^desktop\/DesktopMultiplayer\.cpp$/ },
   { method: "fixtureMutableState", allowed: /^(tests|engine|game\/diagnostics)\// },
 ];

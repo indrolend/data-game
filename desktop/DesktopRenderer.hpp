@@ -13,6 +13,7 @@
 #include "CoastalWaterSimulation.hpp"
 
 #include <array>
+#include <optional>
 #include <filesystem>
 #include <vector>
 #include "../game/TvGifWall.hpp"
@@ -29,6 +30,10 @@ public:
         titlePointerActive_=active;
     }
     void setHudVisible(bool visible);
+    void setEnemyPoseSampling(int hz, bool trace);
+    void setPhonePoseSampling(int hz, bool paper) { phonePoseHz_ = hz; paperPhone_ = paper; phonePoseSample_.reset(); }
+    struct EnemyPoseObservation { int evaluations=0; std::size_t vertices=0; double skinMilliseconds=0.0; };
+    const EnemyPoseObservation& lastEnemyPoseObservation() const { return enemyPoseObservation_; }
     void setAtmosphereProfile(render_contract::AtmosphereProfile profile);
     void setLightingControl(const render_contract::RuntimeLightingControl& control);
     render_contract::RuntimeLightingControl& lightingControl();
@@ -101,8 +106,9 @@ private:
     mutable std::int64_t enemyPoseBucket_ = 0;
     mutable int enemyPoseLastFrame_ = -1;
     mutable std::array<int, 2> enemyPoseRoom_{};
-    int enemyPoseHz_ = 12;
-
+    int enemyPoseHz_ = 0;
+    bool enemyPoseTrace_ = false;
+    mutable EnemyPoseObservation enemyPoseObservation_{};
     mutable unsigned int datamoshTexture_ = 0;
     mutable unsigned int tvScreenTexture_ = 0;
     mutable unsigned int phoneDisplayTexture_ = 0;
@@ -143,7 +149,10 @@ private:
     mutable bool shadowMapSupported_ = false;
     mutable room_environment::RoomGeometryCapacityPlan frameRoomGeometry_{};
     mutable world::finite_ground::Footprint frameGroundFootprint_{};
+    mutable room_environment::RoomEnvironmentPlan roomPlan_{};
+    mutable std::optional<std::array<int, 3>> roomPlanKey_;
     mutable bool shadowGeometryPass_ = false;
+    mutable bool shadowReceiverPass_ = false;
     mutable float shadowProjection_[16]{};
     mutable float shadowView_[16]{};
     mutable std::uint64_t shadowProjectionHash_ = 0;
@@ -157,9 +166,9 @@ private:
     bool ensureShadowMap(int size) const;
     bool renderShadowDepth(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,const Vec3& sunDirection,render_contract::ShadowQuality quality) const;
     bool renderLocalShadowDepth(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,const room_lighting::LocalShadowSource& source,render_contract::ShadowQuality quality) const;
-    void drawShadowGeometry(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality) const;
+    void drawShadowGeometry(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality, const Vec3* doorwayEye=nullptr) const;
     void drawLocalShadowReceivers(const GameState& state) const;
-    void applyMappedShadow(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality,float strength) const;
+    void applyMappedShadow(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality,float strength,const Vec3* doorwayEye) const;
     void drawShadowDepthMap() const;
     void updateCoastalWater(const GameState& state, const room_environment::RoomEnvironmentPlan& plan) const;
     void drawFieldGrass(float halfWidth, float minZ, float maxZ, float y, bool worldAligned = false) const;
@@ -169,7 +178,7 @@ private:
     void drawFoliageCards(const Vec3& center,const Vec3& size,float yaw,const VisualColor& tint,unsigned int seed) const;
     void drawFieldBackdrop(const GameState& state,int tileIndex) const;
     void drawCityStreet(const GameState& state,int tileIndex,room_environment::RoomForm form,bool finite) const;
-    static void applyCamera(const GameState& state, float aspect);
+    static Vec3 applyCamera(const GameState& state, float aspect);
     static void drawStaticModel(unsigned int list, const Vec3& position, const Vec3& scale, const Quat& orientation);
     void drawHumanModel(const TargetState& target, float time, room_environment::RoomSetting setting, std::size_t slot, bool shadow = false) const;
     static void drawEnemyReactionBillboard(const GameState& state,const TargetState& target);

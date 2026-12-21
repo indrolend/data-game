@@ -327,7 +327,7 @@ bool initializePbr(){
 }
 
 bool beginPbr(GLuint texture){
-    if(!std::getenv("DB_PBR"))return false;
+    if(std::getenv("DB_DISABLE_PBR"))return false;
     if(!glIsEnabled(GL_LIGHTING))return false;
 
     GLuint normal=0,orm=0;
@@ -410,6 +410,66 @@ auto fpsWindowStart=std::chrono::steady_clock::now();
 constexpr float ROOM_WIDTH = world::RoomWidth;
 constexpr float ROOM_DEPTH = world::RoomDepth;
 constexpr int ROOM_VISUAL_HORIZON = 2;
+constexpr float NaturalDoorFrameWidth = 5.35f;
+constexpr float NaturalDoorFrameHeight = 3.95f;
+
+// Intersect the view cones of aligned, equal-sized apertures. For each edge,
+// one of the nearest and furthest seams provides the tighter ray constraint.
+class DoorwayView {
+public:
+    DoorwayView(const Vec3& eye, int currentTile, bool enabled)
+        : eye_(eye), currentTile_(currentTile), enabled_(enabled) {}
+
+    void select(int offset) {
+        if (!enabled_ || offset == offset_) return;
+        clear();
+        if (offset == 0) return;
+        const float direction = offset < 0 ? -1.0f : 1.0f;
+        const float nearSeam = (currentTile_ + direction * 0.5f) * ROOM_DEPTH;
+        const float farSeam = nearSeam + (std::abs(offset) - 1) * direction * ROOM_DEPTH;
+        const float farDistance = (farSeam - eye_.z) * direction;
+        if (farDistance <= 0.05f) return;
+        // A trailing third-person camera can remain across the first seam
+        // after the player advances. Only clip through seams in front of it.
+        const float nearDistance = (nearSeam - eye_.z) * direction;
+        const float nearest = nearDistance > 0.05f ? nearDistance : farDistance;
+        constexpr float halfWidth = NaturalDoorFrameWidth * 0.56f - 0.12f;
+        constexpr float bottom = world::GroundSurfaceY - 0.001f;
+        constexpr float top = NaturalDoorFrameHeight * 0.96f - 0.12f;
+        edge(GL_CLIP_PLANE0, true, 1.0f, -halfWidth, nearest, farDistance, direction);
+        edge(GL_CLIP_PLANE1, true, -1.0f, halfWidth, nearest, farDistance, direction);
+        edge(GL_CLIP_PLANE2, false, 1.0f, bottom, nearest, farDistance, direction);
+        edge(GL_CLIP_PLANE3, false, -1.0f, top, nearest, farDistance, direction);
+        offset_ = offset;
+    }
+
+    void clear() {
+        if (offset_ == 0) return;
+        for (GLenum plane = GL_CLIP_PLANE0; plane <= GL_CLIP_PLANE3; ++plane)
+            glDisable(plane);
+        offset_ = 0;
+    }
+
+    ~DoorwayView() { clear(); }
+
+private:
+    void edge(GLenum plane, bool horizontal, float inward, float boundary,
+              float nearest, float furthest, float direction) const {
+        const double eyeAxis = horizontal ? eye_.x : eye_.y;
+        const double delta = inward * (boundary - eyeAxis);
+        const double z = -direction * delta / (delta > 0.0 ? nearest : furthest);
+        const GLdouble equation[] = {horizontal ? inward : 0.0,
+            horizontal ? 0.0 : inward, z, -inward * eyeAxis - z * eye_.z};
+        glClipPlane(plane, equation);
+        glEnable(plane);
+    }
+
+    Vec3 eye_;
+    int currentTile_;
+    bool enabled_;
+    int offset_ = 0;
+};
+
 constexpr float ROOM_WALL_HEIGHT = world::RoomWallHeight;
 constexpr float PI = 3.14159265358979323846f;
 constexpr float PHONE_DISPLAY_INSET_X = 0.94f;
@@ -654,6 +714,10 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
 #endif
     const bool menuRegularLoaded = menuRegularFont.load(fontRoot / "SourceSans3-Regular.ttf");
     const bool menuSemiboldLoaded = menuSemiboldFont.load(fontRoot / "SourceSans3-Semibold.ttf");
+    if(!menuRegularLoaded || !menuSemiboldLoaded){
+        std::fprintf(stderr,"REQUIRED_FONT_FAILED\n");
+        return false;
+    }
     bool birdSpriteLoaded=false;
     {
         constexpr int width=1024,height=256;
@@ -668,6 +732,10 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
             glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
             birdSpriteLoaded=true;
         }
+    }
+    if(!birdSpriteLoaded || !birdSpriteTexture_){
+        std::fprintf(stderr,"REQUIRED_TEXTURE_FAILED visual-humor-v-birds.rgba\n");
+        return false;
     }
     const auto loadPhotoMaterial=[&](const std::filesystem::path& path,unsigned int& texture){
         constexpr int size=512;
@@ -700,7 +768,7 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
         return true;
     };
     const auto materialRoot=root/"materials";
-    const bool usePbr=std::getenv("DB_PBR")!=nullptr;
+    const bool usePbr=!std::getenv("DB_DISABLE_PBR") && materialPreview.empty();
     const std::array<const char*,9> preparedNames{{
         "photo-grass-baked.rgb","photo-bark-baked.rgb","photo-stone-baked.rgb",
         "photo-metal-baked.rgb","photo-sand-baked.rgb","photo-sterile-tile-baked.rgb",
@@ -762,7 +830,7 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
     const bool sandPhotoLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-sand.rgb":preparedPath("photo-sand-baked.rgb"),sandTexture_);
     const bool sterileTileLoaded=loadPhotoMaterial(usePbr?materialRoot/"photo-sterile-tile.rgb":preparedPath("photo-sterile-tile-baked.rgb"),sterileTileTexture_);
 
-    if(std::getenv("DB_PBR")){
+    if(usePbr){
         pbr.tile=sterileTileTexture_;
         pbr.metal=metalTexture_;
 
@@ -930,7 +998,6 @@ void DesktopRenderer::drawBox(const Vec3& p, const Vec3& s, float pitch, float y
 }
 
 void DesktopRenderer::drawTexturedBox(unsigned int texture,const Vec3& p,const Vec3& s,float pitch,float yaw,float roll,const VisualColor& tint,float textureWorldScale,float texturePhase){
-    if(!texture){drawBox(p,s,pitch,yaw,roll,tint.r,tint.g,tint.b);return;}
     const float unit=1.0f/std::max(0.05f,textureWorldScale),uX=s.x*unit,uY=s.y*unit,uZ=s.z*unit;
     glPushMatrix();glTranslatef(p.x,p.y,p.z);glRotatef(yaw*180.0f/PI,0,1,0);glRotatef(pitch*180.0f/PI,1,0,0);glRotatef(roll*180.0f/PI,0,0,1);glScalef(s.x,s.y,s.z);
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,texture);
@@ -1007,12 +1074,11 @@ void cpuMeter(CpuCanvas& canvas, float x, float y, float w, float h, float fill,
 }
 
 const MenuFontAtlas& cpuMenuFont(bool semibold) {
-    return semibold && menuSemiboldFont.cpuReady ? menuSemiboldFont : menuRegularFont;
+    return semibold ? menuSemiboldFont : menuRegularFont;
 }
 
 float cpuTextWidth(const std::string& text, float px, bool semibold = false) {
     const MenuFontAtlas& font = cpuMenuFont(semibold);
-    if (!font.cpuReady) return static_cast<float>(text.size()) * px * 0.55f;
     const float scale = stbtt_ScaleForPixelHeight(&font.info, px);
     float width = 0.0f;
     int previous = 0;
@@ -1028,7 +1094,6 @@ float cpuTextWidth(const std::string& text, float px, bool semibold = false) {
 
 void cpuText(CpuCanvas& canvas, const std::string& text, float x, float baseline, float px, float r, float g, float b, float a, bool semibold = false, bool centered = false) {
     const MenuFontAtlas& font = cpuMenuFont(semibold);
-    if (!font.cpuReady) return;
     float pen = centered ? x - cpuTextWidth(text, px, semibold) * 0.5f : x;
     const float scale = stbtt_ScaleForPixelHeight(&font.info, px);
     int previous = 0;
@@ -1195,7 +1260,7 @@ void cpuStencilText(CpuCanvas& canvas,const std::string& text,float x,float base
 // The full label seeds stable variation so it feels handmade without flicker.
 void cpuLetterSplatter(CpuCanvas& canvas,const std::string& text,float x,float baseline,float px,
                        const VisualColor& color,float opacity,int gesture,bool centered=false) {
-    const MenuFontAtlas& font=cpuMenuFont(true);if(!font.cpuReady||text.empty()||opacity<=0.0f)return;
+    const MenuFontAtlas& font=cpuMenuFont(true);if(text.empty()||opacity<=0.0f)return;
     float pen=centered?x-cpuStencilTextWidth(text,px)*0.5f:x;
     const float scale=stbtt_ScaleForPixelHeight(&font.info,px);
     std::uint32_t seed=phone_stencil::textSeed(text)^static_cast<std::uint32_t>(gesture*0x9e3779b9u);int previous=0;
@@ -1354,7 +1419,7 @@ static float titlePresentationTime(){
 void drawPaletteMenuTitle(const std::string& text, float centerX, float centerY, float px, float time, float opacity, float pointerX,
     float pointerY, bool pointerActive) {
     const MenuFontAtlas& font = cpuMenuFont(true);
-    if (!font.cpuReady || text.empty()) return;
+    if (text.empty()) return;
     constexpr float rasterSupersample = 2.0f;
     constexpr float referencePx = 96.0f;
     const float rasterToScreen = px / (referencePx * rasterSupersample);
@@ -2044,6 +2109,12 @@ void DesktopRenderer::drawStaticModel(unsigned int list, const Vec3& p, const Ve
     glPushMatrix(); glTranslatef(p.x,p.y,p.z); glMultMatrixf(matrix); glScalef(s.x,s.y,s.z); glCallList(list); glPopMatrix();
 }
 
+void DesktopRenderer::setEnemyPoseSampling(int hz, bool trace) {
+    enemyPoseHz_ = hz;
+    enemyPoseTrace_ = trace;
+    enemyPoseSamples_.fill({});
+}
+
 void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_environment::RoomSetting setting,std::size_t slot,bool shadow) const {
     const ScopedMaterial material(semanticMaterial(SemanticSurface::Organic),!shadow);
     const HumanBodyPresentation body=target.humanBodyPresentation();
@@ -2317,7 +2388,7 @@ void DesktopRenderer::drawCityGround(int tileIndex, bool finite) const{
 
 void DesktopRenderer::drawBirdFlocks(const GameState& state,int tileIndex,room_environment::RoomSetting setting) const{
     if(shadowGeometryPass_)return;
-    if(!birdSpriteTexture_||(setting!=room_environment::RoomSetting::Field&&setting!=room_environment::RoomSetting::Coastal))return;
+    if((setting!=room_environment::RoomSetting::Field&&setting!=room_environment::RoomSetting::Coastal))return;
     // The public-domain atlas contains authored idle, peck, hop, takeoff,
     // flight and landing rows. Deterministic local schedules make the birds
     // inhabitants of each room; nearby violence interrupts every schedule.
@@ -2393,7 +2464,6 @@ void DesktopRenderer::drawFoliageCards(const Vec3& center,const Vec3& size,float
 
 void DesktopRenderer::drawFieldBackdrop(const GameState& state,int tileIndex) const{
     if(shadowGeometryPass_)return;
-    if(!commonTreeModelList_||!twistedTreeModelList_||!deadTreeModelList_||!pineTreeModelList_)return;
     const float z0=static_cast<float>(tileIndex)*ROOM_DEPTH;
     const unsigned int key=room_environment::roomKey(state.roomSeed,state.roomIndex)^static_cast<unsigned int>((tileIndex+5)*0x9e3779b9u);
     struct Dressing { float x,z,height,yaw; unsigned int list; float widthCorrection; unsigned char family; };
@@ -2536,7 +2606,7 @@ void DesktopRenderer::drawFacetedRock(const room_environment::EnvironmentPropSpe
         const float x=mesh.positions[i*3],y=mesh.positions[i*3+1],z=mesh.positions[i*3+2];
         const float nx=mesh.normals[i*3],ny=mesh.normals[i*3+1],nz=mesh.normals[i*3+2];
         glNormal3f(nx,ny,nz);
-        if(texture){const float ax=std::abs(nx),ay=std::abs(ny),az=std::abs(nz);if(ay>=ax&&ay>=az)glTexCoord2f(x/textureWorldScale,z/textureWorldScale);else if(ax>=az)glTexCoord2f(z/textureWorldScale,y/textureWorldScale);else glTexCoord2f(x/textureWorldScale,y/textureWorldScale);}
+        {const float ax=std::abs(nx),ay=std::abs(ny),az=std::abs(nz);if(ay>=ax&&ay>=az)glTexCoord2f(x/textureWorldScale,z/textureWorldScale);else if(ax>=az)glTexCoord2f(z/textureWorldScale,y/textureWorldScale);else glTexCoord2f(x/textureWorldScale,y/textureWorldScale);}
         glVertex3f(x,y,z);
     }
     glEnd();endPbr(pbrActive);if(texture)glDisable(GL_TEXTURE_2D);
@@ -2594,7 +2664,7 @@ bool DesktopRenderer::ensureShadowMap(int size) const{
     return shadowMapSupported_;
 }
 
-void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality) const{
+void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality,const Vec3* doorwayEye) const{
     shadowGeometryPass_=true;
     const int horizon=quality==render_contract::ShadowQuality::MappedPretty?2:1;
     for(int tile=state.topology.currentTileIndex-horizon;tile<=state.topology.currentTileIndex+horizon;++tile)drawRoomTile(state,plan,tile,response);
@@ -2664,7 +2734,7 @@ void DesktopRenderer::drawShadowDepthMap() const{
     glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);glEnable(GL_FOG);glEnable(GL_LIGHTING);
 }
 
-void DesktopRenderer::applyMappedShadow(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality,float strength) const{
+void DesktopRenderer::applyMappedShadow(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality,float strength,const Vec3* doorwayEye) const{
     if(!shadowMapSupported_||!shadowDepthTexture_||strength<=0.001f)return;
     float cameraView[16],inverseCamera[16],lightVp[16],worldToShadow[16];glGetFloatv(GL_MODELVIEW_MATRIX,cameraView);invertRigidMatrix(cameraView,inverseCamera);multiplyMatrix(shadowProjection_,shadowView_,lightVp);multiplyMatrix(lightVp,inverseCamera,worldToShadow);
     const float bias[16]={0.5f,0,0,0, 0,0.5f,0,0, 0,0,0.5f,0, 0.5f,0.5f,0.5f,1};float textureMatrix[16];multiplyMatrix(bias,worldToShadow,textureMatrix);
@@ -2673,7 +2743,13 @@ void DesktopRenderer::applyMappedShadow(const GameState& state, const room_envir
     shadowActiveTexture(GL_TEXTURE1);glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,shadowDepthTexture_);glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_COMBINE);glTexEnvi(GL_TEXTURE_ENV,GL_COMBINE_ALPHA,GL_REPLACE);glTexEnvi(GL_TEXTURE_ENV,GL_SOURCE0_ALPHA,GL_TEXTURE);glTexEnvi(GL_TEXTURE_ENV,GL_OPERAND0_ALPHA,GL_SRC_ALPHA);
     glMatrixMode(GL_TEXTURE);glPushMatrix();glLoadMatrixf(textureMatrix);glMatrixMode(GL_MODELVIEW);
     glPushMatrix();glLoadIdentity();const GLfloat sPlane[]{1,0,0,0},tPlane[]{0,1,0,0},rPlane[]{0,0,1,0},qPlane[]{0,0,0,1};glTexGenfv(GL_S,GL_EYE_PLANE,sPlane);glTexGenfv(GL_T,GL_EYE_PLANE,tPlane);glTexGenfv(GL_R,GL_EYE_PLANE,rPlane);glTexGenfv(GL_Q,GL_EYE_PLANE,qPlane);glPopMatrix();glEnable(GL_TEXTURE_GEN_S);glEnable(GL_TEXTURE_GEN_T);glEnable(GL_TEXTURE_GEN_R);glEnable(GL_TEXTURE_GEN_Q);shadowActiveTexture(GL_TEXTURE0);
-    if(shadowObservation_.localFixture)drawLocalShadowReceivers(state);else drawShadowGeometry(state,plan,response,quality);
+    if(shadowObservation_.localFixture){
+        drawLocalShadowReceivers(state);
+    }else{
+        shadowReceiverPass_=true;
+        drawShadowGeometry(state,plan,response,quality,doorwayEye);
+        shadowReceiverPass_=false;
+    }
     shadowActiveTexture(GL_TEXTURE1);glDisable(GL_TEXTURE_GEN_S);glDisable(GL_TEXTURE_GEN_T);glDisable(GL_TEXTURE_GEN_R);glDisable(GL_TEXTURE_GEN_Q);glMatrixMode(GL_TEXTURE);glPopMatrix();glMatrixMode(GL_MODELVIEW);glDisable(GL_TEXTURE_2D);shadowActiveTexture(GL_TEXTURE0);
     glDisable(GL_ALPHA_TEST);glDepthFunc(GL_LEQUAL);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glStencilMask(0);glStencilFunc(GL_EQUAL,1,0xff);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);glDisable(GL_DEPTH_TEST);glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(0,width_,height_,0,-1,1);glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();glColor4f(0.015f,0.020f,0.028f,strength);glBegin(GL_QUADS);glVertex2f(0,0);glVertex2f(static_cast<float>(width_),0);glVertex2f(static_cast<float>(width_),static_cast<float>(height_));glVertex2f(0,static_cast<float>(height_));glEnd();glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
@@ -2705,9 +2781,9 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
     const auto lightRig=room_lighting::roomLightRig(plan.setting,plan.form);
     const float z0 = static_cast<float>(tileIndex) * ROOM_DEPTH;
     constexpr float doorWidth = world::DoorwayHalfWidth * 2.0f;
-    constexpr float frameWidth = 5.35f;
+    constexpr float frameWidth = NaturalDoorFrameWidth;
     constexpr float doorHeight = world::DoorwayLintelY;
-    constexpr float frameHeight = 3.95f;
+    constexpr float frameHeight = NaturalDoorFrameHeight;
     const float sideW = (ROOM_WIDTH - doorWidth) * 0.5f;
     const float sideX = doorWidth * 0.5f + sideW * 0.5f;
     const float topH = ROOM_WALL_HEIGHT - doorHeight;
@@ -2756,7 +2832,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
 
     // Experimental retained static fixture visibility.
     if(sterile && !shadowGeometryPass_ &&
-       std::getenv("DB_BAKED_LIGHTMAP")){
+       !std::getenv("DB_DISABLE_BAKED_LIGHTMAP")){
         constexpr int N=128;
         static GLuint lightmap=0;
         static std::vector<unsigned char> previousGeometry;
@@ -3003,8 +3079,10 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
             drawFacetedRock(rock,state.roomSeed,state.roomIndex,i,z0,photoTint,stoneTexture_,1.35f);
         }else drawTexturedBox(obstacleTexture,{c.center.x,c.center.y,z0+c.center.z},{c.width,c.height,c.depth},0,0,0,photoTint,1.8f,materialPhase);
         if(shadowGeometryPass_&&plan.setting==room_environment::RoomSetting::City)continue;
-        if(wireframeMutation){glDisable(GL_LIGHTING);glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);drawBox({c.center.x,c.center.y,z0+c.center.z},{c.width+0.018f,c.height+0.018f,c.depth+0.018f},0,0,0,(i&1)?0.92f:0.18f,0.24f,(i&1)?0.78f:0.94f);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glEnable(GL_LIGHTING);}
-        if(gummyMutation){const float pulse=0.015f+0.012f*std::sin(state.time*2.2f+i);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);drawBox({c.center.x,c.center.y,z0+c.center.z},{c.width+pulse,c.height+pulse,c.depth+pulse},0,0,0,(i&1)?0.98f:0.28f,(i&1)?0.34f:0.92f,(i&1)?0.66f:0.78f,0.16f);glDepthMask(GL_TRUE);glDisable(GL_BLEND);}
+        // The accent lines have no opaque shadow surface.
+        if(wireframeMutation&&!shadowGeometryPass_){glDisable(GL_LIGHTING);glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);drawBox({c.center.x,c.center.y,z0+c.center.z},{c.width+0.018f,c.height+0.018f,c.depth+0.018f},0,0,0,(i&1)?0.92f:0.18f,0.24f,(i&1)?0.78f:0.94f);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glEnable(GL_LIGHTING);}
+        // The translucent shell is a color effect over the opaque caster.
+        if(gummyMutation&&!shadowGeometryPass_){const float pulse=0.015f+0.012f*std::sin(state.time*2.2f+i);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);drawBox({c.center.x,c.center.y,z0+c.center.z},{c.width+pulse,c.height+pulse,c.depth+pulse},0,0,0,(i&1)?0.98f:0.28f,(i&1)?0.34f:0.92f,(i&1)?0.66f:0.78f,0.16f);glDepthMask(GL_TRUE);glDisable(GL_BLEND);}
         // A shallow dark plinth provides contact and a worn cap catches the
         // directional light. Both stay inside the authored collider footprint.
         if(!coastalRock){
@@ -3035,7 +3113,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
             // but not the building-scale shadow silhouette. Shadow passes use
             // the gameplay-aligned structural mass and avoid submitting tens
             // of thousands of invisible facade vertices two extra times.
-            const bool authoredFacade=!shadowGeometryPass_&&state.localSettings.graphicsPreset>0&&(i%authoredCadence)==0&&cityWindowBayModelList_&&cityWindowBaySmallModelList_&&cityDoorBayModelList_&&cityDoorWindowBayModelList_&&cityCorniceModelList_&&cityWallWindowBayModelList_&&cityWallDoorBayModelList_;
+            const bool authoredFacade=!shadowGeometryPass_&&state.localSettings.graphicsPreset>0&&(i%authoredCadence)==0;
             const Quat facadeOrientation=quaternionFromEulerXYZ(0.0f,inward>0.0f?-PI*0.5f:PI*0.5f,0.0f);
             const auto atmosphereInputs=render_contract::effectiveAtmosphereInputs(lightingControl_,{state.time,state.roomIndex,state.vacuum.power*0.62f});
             const float nightPresence=0.34f+(1.0f-render_contract::celestialDaylight(atmosphereInputs.time))*0.66f;
@@ -3102,7 +3180,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                 }
             }
             drawBox({c.center.x,c.topY+facade.crownHeight*0.5f,z0+c.center.z},{c.width*1.035f,facade.crownHeight,c.depth*1.035f},0,0,0,frame.r*1.08f,frame.g*1.06f,frame.b*1.02f);
-            if(authoredFacade&&cityCrownModelList_){
+            if(authoredFacade){
                 for(int bay=0;bay<facade.bays;++bay){
                     const float z=city_facade::bayCenter(facade,bay,facadeZ);
                     drawStaticModel(cityCrownModelList_,{faceX+inward*0.035f,c.topY,z},{facade.bayWidth*0.25f,facade.crownHeight,0.18f},facadeOrientation);
@@ -3149,7 +3227,7 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
             int partIndex=0;for(const auto& part:house_geometry::parts(prop,z0)){const float variation=0.92f+0.045f*static_cast<float>((partIndex++ + prop.variant)%3);const VisualColor color=part.surface==0?VisualColor{0.40f*variation,0.47f*variation,0.50f*variation}:(part.surface==3?VisualColor{0.035f,0.045f,0.048f}:VisualColor{(part.surface==1?0.30f:0.26f)*variation,(part.surface==1?0.37f:0.32f)*variation,(part.surface==1?0.41f:0.36f)*variation});if(part.surface==0)drawTexturedBox(plan.setting==room_environment::RoomSetting::City?metalTexture_:stoneTexture_,part.center,part.size,0,part.yaw,0,color,1.35f,std::fmod((prop.variant+partIndex)*0.173f,1.0f));else drawBox(part.center,part.size,0,part.yaw,0,color.r,color.g,color.b);}
             const Vec3 front{std::sin(prop.yaw),0,std::cos(prop.yaw)},right{std::cos(prop.yaw),0,-std::sin(prop.yaw)};
             const Vec3 face=p+front*(prop.size.z*0.505f);
-            const bool authoredCityLandmark=plan.setting==room_environment::RoomSetting::City&&prop.role==room_environment::EnvironmentRole::Landmark&&state.localSettings.graphicsPreset>0&&cityWindowBaySmallModelList_&&cityDoorBayModelList_;
+            const bool authoredCityLandmark=plan.setting==room_environment::RoomSetting::City&&prop.role==room_environment::EnvironmentRole::Landmark&&state.localSettings.graphicsPreset>0;
             drawBox({p.x,0.028f,p.z},{prop.size.x*0.88f,0.055f,prop.size.z*0.88f},0,prop.yaw,0,0.07f,0.10f,0.10f);
             drawBox(p+Vec3{0,prop.size.y*0.79f,0},{prop.size.x*1.06f,0.075f,prop.size.z*1.06f},0,prop.yaw,0,0.18f,0.22f,0.23f);
             for(float side:{-1.0f,1.0f}){
@@ -3172,7 +3250,6 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
             const auto authoredVariant=tree_geometry::authoredVariant(prop,treeSeed);
             const unsigned int authoredTree=treeProfile.archetype==tree_geometry::Archetype::Broad?commonTreeModelList_:
                 (treeProfile.archetype==tree_geometry::Archetype::WindShaped?twistedTreeModelList_:pineTreeModelList_);
-            if(authoredTree){
                 const float widthCorrection=treeProfile.archetype==tree_geometry::Archetype::Broad?0.94f:
                     (treeProfile.archetype==tree_geometry::Archetype::WindShaped?0.82f:0.77f);
                 // The converted models are one unit tall and grounded at Y=0.
@@ -3186,45 +3263,6 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                     const Vec3 rootEnd=p+Vec3{std::cos(angle)*rootRadius*3.2f*authoredVariant.rootSpread,0.018f,std::sin(angle)*rootRadius*3.2f*authoredVariant.rootSpread};
                     drawTaperedSegment(p+Vec3{0,rootRadius*0.30f,0},rootEnd,rootRadius*0.42f,0.018f,bark,6);
                 }
-            }else{
-            const VisualColor bark=treeProfile.archetype==tree_geometry::Archetype::Broad?VisualColor{0.30f,0.235f,0.16f}:VisualColor{0.34f,0.27f,0.19f};
-            const float trunkHeight=prop.size.y*treeProfile.trunkHeight,baseRadius=std::max(prop.size.x,prop.size.z)*treeProfile.baseRadius;
-            const Vec3 lean{prop.size.x*treeProfile.leanX,0,prop.size.z*treeProfile.leanZ};
-            const Vec3 trunkBase=p+Vec3{0,0.015f,0},trunkMid=p+Vec3{-prop.size.x*0.025f,trunkHeight*0.56f,prop.size.z*0.018f}+lean*0.38f,trunkTop=p+Vec3{0,trunkHeight,0}+lean;
-            drawTaperedSegment(trunkBase,trunkMid,baseRadius,baseRadius*0.66f,bark,9);
-            drawTaperedSegment(trunkMid,trunkTop,baseRadius*0.68f,baseRadius*0.34f,{0.38f,0.30f,0.21f},8);
-            const int rootCount=treeProfile.archetype==tree_geometry::Archetype::Broad?7:5;
-            for(int root=0;root<rootCount;++root){const float angle=prop.yaw+static_cast<float>(root)*PI*2.0f/static_cast<float>(rootCount)+room_environment::unit(treeSeed+root)*0.28f;const float rootReach=baseRadius*(treeProfile.archetype==tree_geometry::Archetype::Broad?4.2f:3.2f);const Vec3 rootEnd=p+Vec3{std::cos(angle)*rootReach,0.025f,std::sin(angle)*rootReach};drawTaperedSegment(p+Vec3{0,baseRadius*0.34f,0},rootEnd,baseRadius*0.38f,0.025f,bark,6);}
-            for(int branch=0;branch<treeProfile.branchCount;++branch){
-                float angle=prop.yaw+static_cast<float>(branch)*PI*2.0f/static_cast<float>(treeProfile.branchCount)+room_environment::unit(treeSeed+31u+branch)*0.46f;
-                if(treeProfile.archetype==tree_geometry::Archetype::WindShaped)angle=prop.yaw+(branch&1?0.42f:-0.34f);
-                const float branchY=trunkHeight*(0.48f+branch*0.055f),reach=prop.size.x*(0.25f+0.035f*static_cast<float>(branch%3));
-                const Vec3 branchStart=p+Vec3{0,branchY,0}+lean*(branchY/trunkHeight);
-                const Vec3 branchEnd=branchStart+Vec3{std::cos(angle)*reach,prop.size.y*(0.09f+0.018f*(branch&1)),std::sin(angle)*reach};
-                drawTaperedSegment(branchStart,branchEnd,baseRadius*0.34f,baseRadius*0.085f,{0.36f,0.29f,0.20f},7);
-            }
-            bool activeClimb=false;
-            if(state.player.treeClimbing&&tileIndex==state.topology.currentTileIndex&&state.player.treeCollider>=0&&state.player.treeCollider<state.roomColliderCount){
-                const RoomCollider& climbTree=state.roomColliders[state.player.treeCollider];
-                activeClimb=climbTree.kind==RoomColliderKind::TreeTrunk&&std::abs(climbTree.center.x-prop.center.x)<0.05f&&std::abs(climbTree.center.z-prop.center.z)<0.05f;
-            }
-            int crownIndex=0;for(const auto& part:tree_geometry::crownParts(prop,z0)){
-                const float normalizedHeight=(part.center.y-p.y)/std::max(0.001f,prop.size.y);
-                Vec3 crownCenter=part.center+lean*std::min(1.0f,normalizedHeight);
-                if(treeProfile.archetype==tree_geometry::Archetype::WindShaped)crownCenter+=Vec3{prop.size.x*0.10f*(0.45f+crownIndex*0.08f),0,-prop.size.z*0.035f};
-                const Vec3 crownSize{part.size.x*treeProfile.crownWidth,part.size.y*treeProfile.crownHeight,part.size.z*treeProfile.crownWidth};
-                const float radius=std::max(crownSize.x,crownSize.z)*0.58f;
-                const bool occluding=activeClimb&&room_environment::treeFoliageClusterOccludes(state.camera.pos,state.player.pos,crownCenter,radius);
-                if(occluding){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);}
-                const float variation=0.88f+0.045f*static_cast<float>((crownIndex+prop.variant)%4);
-                // The CC0 atlas already carries natural hue and value.  Tint
-                // only supplies family/season drift; multiplying it by the
-                // old synthetic foliage color crushed the cards to black.
-                const VisualColor foliage=treeProfile.archetype==tree_geometry::Archetype::Sentinel?VisualColor{0.72f*variation,0.86f*variation,0.74f*variation}:(treeProfile.archetype==tree_geometry::Archetype::Broad?VisualColor{0.82f*variation,0.92f*variation,0.72f*variation}:VisualColor{0.88f*variation,0.88f*variation,0.66f*variation});
-                drawFoliageCards(crownCenter,crownSize,part.yaw,foliage,treeSeed+static_cast<unsigned int>(crownIndex++)*53u);
-                if(occluding){glDepthMask(GL_TRUE);glDisable(GL_BLEND);}
-            }
-            }
         }
         else if(prop.primitive==EnvironmentPrimitive::LawnFragment){const ScopedMaterial material(semanticMaterial(SemanticSurface::FieldLawn));drawTexturedBox(fieldGrassTexture_,p,prop.size,0,prop.yaw,0,field_material_family::GroundTint,field_material_family::GroundTextureWorldScale,std::fmod(prop.variant*0.219f,1.0f));}
         else if(prop.primitive==EnvironmentPrimitive::Ruin){int ruinIndex=0;for(const auto& part:ruin_geometry::parts(prop,z0)){const float phase=std::fmod((prop.variant+ruinIndex)*0.137f,1.0f);const float weather=0.88f+0.055f*static_cast<float>((ruinIndex++ + prop.variant)%3);const VisualColor color=part.surface==0?VisualColor{0.84f*weather,0.82f*weather,0.72f*weather}:VisualColor{0.70f*weather,0.70f*weather,0.66f*weather};drawTexturedBox(stoneTexture_,part.center,part.size,0,0,0,color,1.25f,phase);if(part.size.y>0.42f)drawBox({part.center.x,part.center.y-part.size.y*0.39f,part.center.z-part.size.z*0.505f},{part.size.x*0.74f,0.045f,0.024f},0,0,0,0.20f,0.27f,0.20f);}}
@@ -3233,10 +3271,10 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
     }
     // Bird sprites are withheld until their atlas rows, schedules, and world
     // placement form a complete behavior instead of intermittent billboards.
-    if(plan.grass&&!shadowGeometryPass_){const ScopedMaterial material(semanticMaterial(SemanticSurface::FieldVegetation));const int maximum=state.localSettings.graphicsPreset<=0?room_environment::GrassBladeCountLow:room_environment::GrassBladeCountHigh,grassCount=static_cast<int>(maximum*plan.grassAmount);room_environment::GrassReactionInputs reaction{state.player.pos,state.phoneTransform.vacuumPullPoint,state.environmentVisual.latestShotOrigin,state.vacuum.power,state.environmentVisual.latestShotAge};const VisualColor bladeRoot=gummyMutation?VisualColor{0.72f,0.12f,0.46f}:(festiveMutation?VisualColor{0.56f,0.68f,0.68f}:field_material_family::BladeRoot);const VisualColor bladeTip=gummyMutation?VisualColor{0.98f,0.48f,0.82f}:(festiveMutation?VisualColor{0.90f,0.97f,1.0f}:field_material_family::BladeTip);glBegin(GL_TRIANGLES);for(int i=0;i<grassCount;++i){auto blade=room_environment::grassBlade(state.roomSeed,state.roomIndex,tileIndex,i);if(island)blade=field_island::placeGrass(blade);blade.root.z+=z0;const Vec3 tip=room_environment::grassTip(blade,state.time,reaction),side{std::cos(blade.phase)*blade.width*0.5f,0,std::sin(blade.phase)*blade.width*0.5f};const Vec3 rootL=blade.root-side,rootR=blade.root+side;const float tone=0.82f+room_environment::unit(static_cast<unsigned int>(i*17+tileIndex*131))*0.22f;gradedColor(bladeRoot.r*tone,bladeRoot.g*tone,bladeRoot.b*tone);glNormal3f(0.18f*std::cos(blade.phase),0.96f,0.18f*std::sin(blade.phase));glVertex3f(rootL.x,rootL.y,rootL.z);glVertex3f(rootR.x,rootR.y,rootR.z);gradedColor(bladeTip.r*tone,bladeTip.g*tone,bladeTip.b*tone);glVertex3f(tip.x,tip.y,tip.z);}glEnd();}
+    if(plan.grass&&!shadowGeometryPass_){const ScopedMaterial material(semanticMaterial(SemanticSurface::FieldVegetation));const int maximum=state.localSettings.graphicsPreset<=0?room_environment::GrassBladeCountLow:room_environment::GrassBladeCountHigh,grassCount=static_cast<int>(maximum*plan.grassAmount);room_environment::GrassReactionInputs reaction{state.player.pos,state.phoneTransform.vacuumPullPoint,state.environmentVisual.latestShotOrigin,state.vacuum.power,state.environmentVisual.latestShotAge};const VisualColor bladeRoot=gummyMutation?VisualColor{0.72f,0.12f,0.46f}:(festiveMutation?VisualColor{0.56f,0.68f,0.68f}:field_material_family::BladeRoot);const VisualColor bladeTip=gummyMutation?VisualColor{0.98f,0.48f,0.82f}:(festiveMutation?VisualColor{0.90f,0.97f,1.0f}:field_material_family::BladeTip);glBegin(GL_TRIANGLES);for(int i=0;i<grassCount;++i){auto blade=room_environment::grassBlade(state.roomSeed,state.roomIndex,tileIndex,i);if(island)blade=field_island::placeGrass(blade);blade.root.z+=z0;const float cosine=std::cos(blade.phase),sine=std::sin(blade.phase);const Vec3 tip=room_environment::grassTip(blade,state.time,reaction),side{cosine*blade.width*0.5f,0,sine*blade.width*0.5f};const Vec3 rootL=blade.root-side,rootR=blade.root+side;const float tone=0.82f+room_environment::unit(static_cast<unsigned int>(i*17+tileIndex*131))*0.22f;gradedColor(bladeRoot.r*tone,bladeRoot.g*tone,bladeRoot.b*tone);glNormal3f(0.18f*cosine,0.96f,0.18f*sine);glVertex3f(rootL.x,rootL.y,rootL.z);glVertex3f(rootR.x,rootR.y,rootR.z);gradedColor(bladeTip.r*tone,bladeTip.g*tone,bladeTip.b*tone);glVertex3f(tip.x,tip.y,tip.z);}glEnd();}
 }
 
-void DesktopRenderer::applyCamera(const GameState& state, float aspect) {
+Vec3 DesktopRenderer::applyCamera(const GameState& state, float aspect) {
     Vec3 renderPos=state.camera.pos,renderTarget=state.camera.lookTarget;
     float renderFov=state.camera.verticalFovDegrees;
     const bool gameplayCamera=state.started&&!state.camera.firstPerson&&state.camera.spectatedPlayerId<0&&!state.cinematic.introActive&&!state.cinematic.deathActive;
@@ -3265,6 +3303,7 @@ void DesktopRenderer::applyCamera(const GameState& state, float aspect) {
     }
     glMatrixMode(GL_PROJECTION); glLoadIdentity(); perspective(renderFov, aspect, VisualIdentity::CameraNearPlane, VisualIdentity::CameraFarPlane);
     glMatrixMode(GL_MODELVIEW); glLoadIdentity(); lookAt(renderPos, renderTarget, {0,1,0});
+    return renderPos;
 }
 
 void DesktopRenderer::drawHud(const GameState& state) const {
@@ -3603,6 +3642,7 @@ void DesktopRenderer::preparePhonePose(const GameState& state, bool bypass) cons
 }
 
 void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* codec) const {
+    // The exponentially decaying menu blend need not reach exactly zero.
     // All passes use this draw's pose inputs. Mirrored instances only translate the result.
     constexpr float settledPhoneMenuBlend = 0.01f;
     const bool bypassPhonePose = !state.started || state.uiPaused || state.attractMode ||
@@ -3631,11 +3671,6 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     // light but keeps the phone present in night and sealed-room lighting.
     const float phoneIllumination=0.16f+state.phoneDisplay.localLightIntensity*0.58f+state.vacuum.power*0.42f+state.energy.dischargePositionAmount;
     const auto atmosphereInputs=render_contract::effectiveAtmosphereInputs(lightingControl_,{state.time,state.roomIndex,phoneIllumination});
-    frameGroundFootprint_ = room_environment::roomGroundFootprint(plan,state.roomSeed,state.roomIndex);
-    frameRoomGeometry_ = state.slopeLab
-        ? room_environment::RoomGeometryCapacityPlan{}
-        : room_environment::acceptedRoomGeometry(plan, state.roomSeed, state.roomIndex,
-            ROOM_COLLIDER_COUNT);
     auto lightRig=room_lighting::roomLightRig(plan.setting,plan.form);
     const bool openSky=plan.setting!=room_environment::RoomSetting::Sterile;
     const auto resolvedSun=render_contract::resolveSunState(atmosphereInputs.time,openSky,lightRig.sunDirection);
@@ -3670,7 +3705,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     const float mappedStrength=(localFixtureShadow?(requestedShadowQuality==render_contract::ShadowQuality::MappedPretty?0.62f:0.52f):(requestedShadowQuality==render_contract::ShadowQuality::MappedPretty?0.38f:0.31f)*resolvedSun.daylight)*shadowControl_.strengthScale;
     shadowObservation_={};shadowObservation_.requested=requestedShadowQuality;shadowObservation_.effective=shadowQuality;shadowObservation_.mappedRequested=mappedRequested;shadowObservation_.mappedReady=mappedReady;shadowObservation_.directional=directionalShadow;shadowObservation_.localFixture=localFixtureShadow;shadowObservation_.supported=shadowMapSupported_;shadowObservation_.sourceIndex=localFixtureShadow?localShadowSource.lightIndex:-1;shadowObservation_.sourcePosition=localFixtureShadow?localShadowSource.worldPosition:Vec3{};shadowObservation_.resolution=mappedRequested?(shadowControl_.resolution>0?shadowControl_.resolution:render_contract::shadowMapResolution(requestedShadowQuality)):0;shadowObservation_.strength=mappedReady?mappedStrength:0.0f;shadowObservation_.coverage=mappedRequested?(localShadowSource.enabled?localShadowSource.coverage:render_contract::shadowCoverage(requestedShadowQuality))*shadowControl_.coverageScale:0.0f;shadowObservation_.biasFactor=shadowControl_.biasFactor;shadowObservation_.biasUnits=shadowControl_.biasUnits;shadowObservation_.projectionHash=mappedReady?shadowProjectionHash_:0;
     glClearColor(atmosphere.background.r,atmosphere.background.g,atmosphere.background.b,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-    applyCamera(state, static_cast<float>(width_)/static_cast<float>(height_));
+    const Vec3 renderEye = applyCamera(state, static_cast<float>(width_)/static_cast<float>(height_));
     glEnable(GL_LIGHTING);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);glEnable(GL_COLOR_MATERIAL);
     applyMaterial(semanticMaterial(SemanticSurface::Default));
     const float lightTileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
@@ -3933,7 +3968,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         drawEnemyReactionBillboard(state,target);
     }
     if(mappedReady){
-        applyMappedShadow(state,plan,lightingResponse,shadowQuality,mappedStrength);
+        applyMappedShadow(state,plan,lightingResponse,shadowQuality,mappedStrength,nullptr);
         if(shadowControl_.showDepthMap)drawShadowDepthMap();
     }
     for(int offset=-ROOM_VISUAL_HORIZON;offset<=ROOM_VISUAL_HORIZON;++offset)for (int captureIndex=0;captureIndex<state.requiredSouls;++captureIndex) {

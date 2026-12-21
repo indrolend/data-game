@@ -48,7 +48,6 @@ and grounded deadwood rather than as a uniformly scaled cylinder.
 - License: CC0
 - Studied source: 1K diffuse and alpha foliage maps, acquired 2026-10-14
 - Local study copy: `artifacts/reference-assets/fir_tree_01`
-- Runtime derivative: `models/materials/cc0-fir-foliage.rgba`
 
 One branch island is cropped from the atlas and stored as a 512 x 512 RGBA card.
 The renderer arranges crossed cards around computed branch endpoints. Structural
