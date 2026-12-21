@@ -127,6 +127,7 @@ void main(){
     normalEye=normalize(gl_NormalMatrix*gl_Normal);
     uv=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;
     tint=gl_Color;
+    gl_ClipVertex=gl_ModelViewMatrix*gl_Vertex;
     gl_Position=ftransform();
 }
 )GLSL";
@@ -410,8 +411,8 @@ auto fpsWindowStart=std::chrono::steady_clock::now();
 constexpr float ROOM_WIDTH = world::RoomWidth;
 constexpr float ROOM_DEPTH = world::RoomDepth;
 constexpr int ROOM_VISUAL_HORIZON = 2;
-constexpr float NaturalDoorFrameWidth = 5.35f;
-constexpr float NaturalDoorFrameHeight = 3.95f;
+constexpr float NaturalDoorPostHalfWidth=world::DoorwayHalfWidth+.12f;
+constexpr float NaturalDoorHeaderY=world::DoorwayLintelY+.12f;
 
 // Intersect the view cones of aligned, equal-sized apertures. For each edge,
 // one of the nearest and furthest seams provides the tighter ray constraint.
@@ -433,9 +434,9 @@ public:
         // after the player advances. Only clip through seams in front of it.
         const float nearDistance = (nearSeam - eye_.z) * direction;
         const float nearest = nearDistance > 0.05f ? nearDistance : farDistance;
-        constexpr float halfWidth = NaturalDoorFrameWidth * 0.56f - 0.12f;
+        constexpr float halfWidth=world::DoorwayHalfWidth;
         constexpr float bottom = world::GroundSurfaceY - 0.001f;
-        constexpr float top = NaturalDoorFrameHeight * 0.96f - 0.12f;
+        constexpr float top=world::DoorwayLintelY;
         edge(GL_CLIP_PLANE0, true, 1.0f, -halfWidth, nearest, farDistance, direction);
         edge(GL_CLIP_PLANE1, true, -1.0f, halfWidth, nearest, farDistance, direction);
         edge(GL_CLIP_PLANE2, false, 1.0f, bottom, nearest, farDistance, direction);
@@ -768,14 +769,22 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
         return true;
     };
     const auto materialRoot=root/"materials";
+    // The GLSL implementation below is currently compiled only on macOS.
+    // Other platforms must use the prepared compatibility material, including
+    // its baked AO and mip chain, rather than uploading unused PBR maps.
+#ifdef __APPLE__
     const bool usePbr=!std::getenv("DB_DISABLE_PBR") && materialPreview.empty();
+#else
+    const bool usePbr=false;
+#endif
+    std::printf("MATERIAL_PATH effective=%s\n",usePbr?"pbr":"prepared");
     const std::array<const char*,9> preparedNames{{
         "photo-grass-baked.rgb","photo-bark-baked.rgb","photo-stone-baked.rgb",
         "photo-metal-baked.rgb","photo-sand-baked.rgb","photo-sterile-tile-baked.rgb",
         "photo-tv-baked.rgb","plaster-baked.rgb","glass-environment-baked.rgba"
     }};
     if(!materialPreview.empty()){
-        if(usePbr||!std::filesystem::is_directory(materialPreview)){
+        if(!std::filesystem::is_directory(materialPreview)){
             std::fprintf(stderr,"MATERIAL_PREVIEW_ERROR invalid_directory_or_pbr\n");
             return false;
         }
@@ -2667,11 +2676,17 @@ bool DesktopRenderer::ensureShadowMap(int size) const{
 void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_environment::RoomEnvironmentPlan& plan,const scene_lighting_response::Response& response,render_contract::ShadowQuality quality,const Vec3* doorwayEye) const{
     shadowGeometryPass_=true;
     const int horizon=quality==render_contract::ShadowQuality::MappedPretty?2:1;
-    for(int tile=state.topology.currentTileIndex-horizon;tile<=state.topology.currentTileIndex+horizon;++tile)drawRoomTile(state,plan,tile,response);
+    DoorwayView doorwayView(doorwayEye?*doorwayEye:Vec3{},state.topology.currentTileIndex,doorwayEye!=nullptr);
+    for(int offset=-horizon;offset<=horizon;++offset){
+        doorwayView.select(offset);
+        drawRoomTile(state,plan,state.topology.currentTileIndex+offset,response);
+    }
+    doorwayView.clear();
     if(!state.camera.firstPerson&&state.player.alive){drawStaticModel(phoneModelList_,framePhone_.position,framePhoneBodyScale_,framePhone_.orientation);}
     if(state.multiplayer.enabled)for(const auto& peer:state.multiplayer.peers)if(peer.active&&peer.playerId!=state.multiplayer.localPlayerId&&peer.player.alive){drawStaticModel(phoneModelList_,peer.phoneTransform.position,peer.phoneVisual.bodyScale,peer.phoneTransform.orientation);}
     const float tileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;const auto setting=plan.setting;
     for (int offset = -1; offset <= 1; ++offset) {
+        doorwayView.select(offset);
         for (std::size_t slot = 0; slot < state.targets.size(); ++slot) {
             const auto& source = state.targets[slot];
             if (!source.alive || source.slurpable) continue;
@@ -2681,6 +2696,7 @@ void DesktopRenderer::drawShadowGeometry(const GameState& state, const room_envi
             drawHumanModel(target, state.time, setting, slot, true);
         }
     }
+    doorwayView.clear();
     shadowGeometryPass_=false;
 }
 
@@ -2781,9 +2797,9 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
     const auto lightRig=room_lighting::roomLightRig(plan.setting,plan.form);
     const float z0 = static_cast<float>(tileIndex) * ROOM_DEPTH;
     constexpr float doorWidth = world::DoorwayHalfWidth * 2.0f;
-    constexpr float frameWidth = NaturalDoorFrameWidth;
+
     constexpr float doorHeight = world::DoorwayLintelY;
-    constexpr float frameHeight = NaturalDoorFrameHeight;
+
     const float sideW = (ROOM_WIDTH - doorWidth) * 0.5f;
     const float sideX = doorWidth * 0.5f + sideW * 0.5f;
     const float topH = ROOM_WALL_HEIGHT - doorHeight;
@@ -2983,9 +2999,9 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
     if(openNatural){
         for(float seam:{-ROOM_DEPTH*0.5f,ROOM_DEPTH*0.5f}){
             const VisualColor frame=field?VisualColor{0.20f,0.27f,0.22f}:VisualColor{0.33f,0.36f,0.34f};
-            drawBox({-frameWidth*0.56f,frameHeight*0.48f+(island ? world::GroundSurfaceY : 0.0f),z0+seam},{0.24f,frameHeight*0.96f,0.28f},0,0,0,frame.r,frame.g,frame.b);
-            drawBox({ frameWidth*0.56f,frameHeight*0.48f+(island ? world::GroundSurfaceY : 0.0f),z0+seam},{0.24f,frameHeight*0.96f,0.28f},0,0,0,frame.r,frame.g,frame.b);
-            drawBox({0,frameHeight*0.96f+(island ? world::GroundSurfaceY : 0.0f),z0+seam},{frameWidth*1.16f,0.24f,0.28f},0,0,0,frame.r,frame.g,frame.b);
+            drawBox({-NaturalDoorPostHalfWidth,NaturalDoorHeaderY*.5f+(island ? world::GroundSurfaceY : 0.0f),z0+seam},{0.24f,NaturalDoorHeaderY,0.28f},0,0,0,frame.r,frame.g,frame.b);
+            drawBox({ NaturalDoorPostHalfWidth,NaturalDoorHeaderY*.5f+(island ? world::GroundSurfaceY : 0.0f),z0+seam},{0.24f,NaturalDoorHeaderY,0.28f},0,0,0,frame.r,frame.g,frame.b);
+            drawBox({0,NaturalDoorHeaderY+(island ? world::GroundSurfaceY : 0.0f),z0+seam},{(NaturalDoorPostHalfWidth+.12f)*2.0f,0.24f,0.28f},0,0,0,frame.r,frame.g,frame.b);
         }
         if(field && !island)drawFieldBackdrop(state,tileIndex);
     }else if(city){
@@ -3842,7 +3858,14 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         shadowActiveTexture(GL_TEXTURE0);
     }
 
-    for(int tile=state.topology.currentTileIndex-ROOM_VISUAL_HORIZON;tile<=state.topology.currentTileIndex+ROOM_VISUAL_HORIZON;++tile)drawRoomTile(state,plan,tile,lightingResponse);
+    const bool framedIsland=usesFieldIsland(state)&&!state.player.inSecretRoom&&
+        (plan.setting==room_environment::RoomSetting::Field||plan.setting==room_environment::RoomSetting::Coastal);
+    DoorwayView doorwayView(renderEye,state.topology.currentTileIndex,framedIsland);
+    for(int offset=-ROOM_VISUAL_HORIZON;offset<=ROOM_VISUAL_HORIZON;++offset){
+        doorwayView.select(offset);
+        drawRoomTile(state,plan,state.topology.currentTileIndex+offset,lightingResponse);
+    }
+    doorwayView.clear();
 
     if(inheritSurface){
         shadowActiveTexture(GL_TEXTURE1);
@@ -3933,13 +3956,13 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         glDisable(GL_BLEND); glEnable(GL_LIGHTING);
     }
 
-    struct TranslucentSoulDraw { Vec3 center; Vec3 scale; float pitch,yaw,roll; VisualColor color; float opacity; float distanceSquared; };
+    struct TranslucentSoulDraw { Vec3 center; Vec3 scale; float pitch,yaw,roll; VisualColor color; float opacity; float distanceSquared; int tileOffset; };
     std::array<TranslucentSoulDraw,TARGET_COUNT*3+CAPTURE_COUNT*(2*ROOM_VISUAL_HORIZON+1)+BULLET_COUNT> translucentSouls{};
     int translucentSoulCount=0;
     const auto queueGlass=[&](const Vec3& center,const Vec3& scale,float pitch,float yaw,float roll,
-                              const VisualColor& color,float opacity){
+                              const VisualColor& color,float opacity,int tileOffset){
         const Vec3 delta=center-state.camera.pos;
-        translucentSouls[translucentSoulCount++]={center,scale,pitch,yaw,roll,color,opacity,lengthSq(delta)};
+        translucentSouls[translucentSoulCount++]={center,scale,pitch,yaw,roll,color,opacity,lengthSq(delta),tileOffset};
     };
     const float tileOrigin=static_cast<float>(state.topology.currentTileIndex)*ROOM_DEPTH;
     for(int offset=-1;offset<=1;++offset)for (std::size_t slot = 0; slot < state.targets.size(); ++slot) {
@@ -3947,6 +3970,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         auto target = state.targets[slot];
         Vec3 p=target.pos; p.z=tileOrigin+static_cast<float>(offset)*ROOM_DEPTH+(target.pos.z-std::floor((target.pos.z+ROOM_DEPTH*0.5f)/ROOM_DEPTH)*ROOM_DEPTH);
         if(!actorVisible(p))continue;
+        doorwayView.select(offset);
         const float mirrorShift=p.z-target.pos.z;
         target.tetherAnchor.z+=mirrorShift;target.tetherDestination.z+=mirrorShift;target.latchPoint.z+=mirrorShift;
         target.pos = p;
@@ -3961,27 +3985,31 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
             const float cube=0.72f*0.78f*target.scale*sv.morphScale;
             const VisualColor prismColor={sv.color.r*0.48f+VisualIdentity::SoulPrism.r*0.52f,sv.color.g*0.48f+VisualIdentity::SoulPrism.g*0.52f,sv.color.b*0.48f+VisualIdentity::SoulPrism.b*0.52f};
             const float readableShellOpacity=clampf(sv.shellOpacity/0.68f,0.06f,1.0f)*target.soulCubeAmount;
-            queueGlass(soulCenter,{cube*sv.scale.x,cube*sv.scale.y,cube*sv.scale.z},0,sv.rotationY,0,prismColor,readableShellOpacity);
+            queueGlass(soulCenter,{cube*sv.scale.x,cube*sv.scale.y,cube*sv.scale.z},0,sv.rotationY,0,prismColor,readableShellOpacity,offset);
         }
         // Let the final startled utterance bridge the physical body and its
         // newly exposed data substrate instead of vanishing on the kill tick.
         drawEnemyReactionBillboard(state,target);
     }
+    doorwayView.clear();
     if(mappedReady){
-        applyMappedShadow(state,plan,lightingResponse,shadowQuality,mappedStrength,nullptr);
+        applyMappedShadow(state,plan,lightingResponse,shadowQuality,mappedStrength,framedIsland?&renderEye:nullptr);
         if(shadowControl_.showDepthMap)drawShadowDepthMap();
     }
     for(int offset=-ROOM_VISUAL_HORIZON;offset<=ROOM_VISUAL_HORIZON;++offset)for (int captureIndex=0;captureIndex<state.requiredSouls;++captureIndex) {
+        doorwayView.select(offset);
         const auto& capture=state.captures[captureIndex];
         Vec3 p=capture.pos; p.z+=tileOrigin+static_cast<float>(offset)*ROOM_DEPTH;
         drawBox(p+Vec3{0,0,-0.04f},{0.72f,0.72f,0.06f},0,0,0,VisualIdentity::MetallicTeal.r*0.74f,VisualIdentity::MetallicTeal.g*0.74f,VisualIdentity::MetallicTeal.b*0.74f);
         drawBox(p,{0.52f,0.52f,0.08f},0,0,0,0.02f,0.03f,0.04f);
-        if(capture.filled) queueGlass(p+Vec3{0,0,0.12f},{0.36f,0.36f,0.36f},state.time*1.5f,state.time*2.0f,state.time,VisualIdentity::SoulBase,1.0f);
+        if(capture.filled) queueGlass(p+Vec3{0,0,0.12f},{0.36f,0.36f,0.36f},state.time*1.5f,state.time*2.0f,state.time,VisualIdentity::SoulBase,1.0f,offset);
     }
+    doorwayView.clear();
     // Captured and released souls use the same prepared solid material.
     for (const auto& bullet:state.bullets) if (bullet.alive) {
         const float size=0.72f*1.12f*(bullet.brute?1.7f:1.0f);
-        queueGlass(bullet.pos,{size,size,size},bullet.spin*1.2f,bullet.spin*1.7f,bullet.spin*0.9f,VisualIdentity::SoulBase,1.0f);
+        queueGlass(bullet.pos,{size,size,size},bullet.spin*1.2f,bullet.spin*1.7f,bullet.spin*0.9f,VisualIdentity::SoulBase,1.0f,
+            static_cast<int>(std::floor((bullet.pos.z+ROOM_DEPTH*.5f)/ROOM_DEPTH))-state.topology.currentTileIndex);
     }
     std::sort(translucentSouls.begin(),translucentSouls.begin()+translucentSoulCount,[](const auto& a,const auto& b){return a.distanceSquared>b.distanceSquared;});
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
@@ -4000,6 +4028,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
     glEnable(GL_TEXTURE_GEN_S);glEnable(GL_TEXTURE_GEN_T);
     for(int i=0;i<translucentSoulCount;++i){
         const auto& soul=translucentSouls[i];
+        doorwayView.select(soul.tileOffset);
         glPushMatrix();
         glTranslatef(soul.center.x,soul.center.y,soul.center.z);
         glRotatef(soul.yaw*180.0f/PI,0,1,0);
@@ -4013,10 +4042,12 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         glCallList(soulGlassModelList_);
         glPopMatrix();
     }
+    doorwayView.clear();
     glPopAttrib();
     glDisable(GL_CULL_FACE); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
     for(const auto& flower:state.flowers) if(flower.active){
         for(int offset=-ROOM_VISUAL_HORIZON;offset<=ROOM_VISUAL_HORIZON;++offset){
+            doorwayView.select(offset);
             const Vec3 center{flower.pos.x,flower.pos.y,flower.pos.z+static_cast<float>(state.topology.currentTileIndex+offset)*ROOM_DEPTH};
             constexpr char flowerGlyphs[]="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
             const unsigned int phase=static_cast<unsigned int>(state.time*3.0f),positionHash=static_cast<unsigned int>(std::abs(flower.pos.x)*97.0f+std::abs(flower.pos.z)*193.0f)+static_cast<unsigned int>(state.roomIndex)*17u;
@@ -4050,6 +4081,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
             glEnable(GL_LIGHTING);
         }
     }
+    doorwayView.clear();
     if(completionAfterglow>0.015f&&completionWeight>0.001f){
         const float release=1.0f-completionAfterglow;
         const float span=0.34f+release*0.82f;
