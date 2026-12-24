@@ -459,7 +459,7 @@ int main() {
   if (!snapshotBytes.empty()) {
     const auto validSnapshot = snapshotBytes;
     auto unknownAction=validSnapshot;
-    constexpr std::size_t firstPlayerActionOffset=20+14+8+153+15*48+50;
+    constexpr std::size_t firstPlayerActionOffset=20+14+8+153+ROOM_COLLIDER_COUNT*48+50;
     unknownAction[firstPlayerActionOffset]=0xff;
     WorldSnapshot unknownActionWorld;
     ok &= !decodeSnapshot(unknownAction.data(),unknownAction.size(),h,unknownActionWorld);

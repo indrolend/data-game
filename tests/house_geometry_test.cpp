@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include "Game.hpp"
 #include "gameplay/PhoneBody.hpp"
 
@@ -17,6 +18,10 @@ int main(){
     assert(environmentPropColliderCount(plan.setting,prop)==house_geometry::PhysicalPartCount);
     for(int i=0;i<house_geometry::PartCount;++i){assert(parts[i].center.x==repeat[i].center.x&&parts[i].size.y==repeat[i].size.y);assert(std::isfinite(parts[i].center.x)&&parts[i].size.x>0&&parts[i].size.y>0&&parts[i].size.z>0);}
     assert(!parts[3].physical);
+    const auto envelope=environmentPropCollider(prop);
+    const auto body=house_geometry::collider(parts[0]);
+    assert(near(envelope.size.x,body.size.x)&&near(envelope.size.z,body.size.z));
+    assert(near(envelope.center.y+envelope.size.y*.5f,parts[2].center.y+parts[2].size.y*.5f));
 
     Game game;game.debugStartGeneratedRoomFixture(seed,room);
     const float groundCenter=game.debugPlayerSupportAt(0,0).height;

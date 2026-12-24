@@ -345,15 +345,22 @@ inline int environmentPropCount(const RoomEnvironmentPlan& plan){
 }
 
 inline bool environmentPropSolid(const EnvironmentPropSpec& prop){return prop.primitive!=EnvironmentPrimitive::LawnFragment;}
-inline int environmentPropColliderCount(RoomSetting setting,const EnvironmentPropSpec& prop){
+inline int environmentPropColliderCount(RoomSetting,const EnvironmentPropSpec& prop){
     if(!environmentPropSolid(prop))return 0;
-    if(setting==RoomSetting::Field&&prop.primitive==EnvironmentPrimitive::House)return 3;
+    if(prop.primitive==EnvironmentPrimitive::House)return 3;
     if(prop.primitive==EnvironmentPrimitive::MarkerPillar)return 2;
     return prop.primitive==EnvironmentPrimitive::Ruin?2:1;
 }
 inline ObstacleSpec environmentPropCollider(const EnvironmentPropSpec& prop){
     if(prop.primitive==EnvironmentPrimitive::Tree)return {prop.center+Vec3{0,prop.size.y*0.35f,0},{prop.size.x*0.28f,prop.size.y*0.70f,prop.size.z*0.28f}};
-    if(prop.primitive==EnvironmentPrimitive::House||prop.primitive==EnvironmentPrimitive::Ruin||prop.primitive==EnvironmentPrimitive::Rock)return {prop.center+Vec3{0,prop.size.y*0.52f,0},{prop.size.x,prop.size.y*1.04f,prop.size.z}};
+    if(prop.primitive==EnvironmentPrimitive::House){
+        // The placement envelope must account for the same quarter-turn
+        // and stepped roof used by the visible house and its physical parts.
+        const float c=std::abs(std::cos(prop.yaw)),s=std::abs(std::sin(prop.yaw));
+        return {prop.center+Vec3{0,prop.size.y*.555f,0},
+            {prop.size.x*c+prop.size.z*s,prop.size.y*1.11f,prop.size.x*s+prop.size.z*c}};
+    }
+    if(prop.primitive==EnvironmentPrimitive::Ruin||prop.primitive==EnvironmentPrimitive::Rock)return {prop.center+Vec3{0,prop.size.y*0.52f,0},{prop.size.x,prop.size.y*1.04f,prop.size.z}};
     return {prop.center+Vec3{0,prop.size.y*0.5f,0},prop.size};
 }
 

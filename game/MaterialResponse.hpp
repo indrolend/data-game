@@ -4,7 +4,7 @@
 #include "RoomEnvironment.hpp"
 #include "VisualIdentity.hpp"
 
-enum class ParticleMaterial : unsigned char { Impact, Flesh, Environment, Soul, Data, SignalResidue };
+enum class ParticleMaterial : unsigned char { Impact, Flesh, Environment, Soul, Data, SignalResidue, Magma };
 enum class SemanticSurface : unsigned char { Default, FieldGround, FieldVegetation, FieldLawn, FieldRock, CityAsphalt, SterilePanel, PhoneMetal, PhoneGlass, Organic };
 
 namespace field_material_family {
@@ -84,6 +84,9 @@ inline VisualColor particleMaterialColor(ParticleMaterial material,
     room_environment::RoomSetting setting,float remainingLife) {
     const VisualColor substrate=roomSubstrateColor(setting);
     switch(material) {
+        case ParticleMaterial::Magma:
+            return mixVisualColor({0.42f,0.025f,0.005f},
+                                  {1.0f,0.72f,0.06f},remainingLife);
         case ParticleMaterial::Flesh: return VisualIdentity::LivingLeak;
         case ParticleMaterial::Environment:
             return mixVisualColor(VisualIdentity::DigitalBlood,substrate,1.0f-clampf(remainingLife,0.0f,1.0f));

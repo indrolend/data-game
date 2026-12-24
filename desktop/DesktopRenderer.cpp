@@ -1,3 +1,4 @@
+#include "../game/LavaFloor.hpp"
 #include <cstdlib>
 #include "DesktopRenderer.hpp"
 #include "DeveloperPhoneMenu.hpp"
@@ -114,6 +115,7 @@ struct ExperimentalPbr {
     bool attempted=false;
 };
 ExperimentalPbr pbr;
+GLuint magmaTexture=0;
 
 const char* pbrVertex=R"GLSL(
 #version 120
@@ -258,7 +260,84 @@ if(fogEnabled!=0){
 }
 )GLSL";
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
+#ifdef _WIN32
+#ifndef GL_VERTEX_SHADER
+#define GL_VERTEX_SHADER 0x8B31
+#endif
+#ifndef GL_FRAGMENT_SHADER
+#define GL_FRAGMENT_SHADER 0x8B30
+#endif
+#ifndef GL_COMPILE_STATUS
+#define GL_COMPILE_STATUS 0x8B81
+#endif
+#ifndef GL_LINK_STATUS
+#define GL_LINK_STATUS 0x8B82
+#endif
+#ifndef GL_MAX_TEXTURE_IMAGE_UNITS
+#define GL_MAX_TEXTURE_IMAGE_UNITS 0x8872
+#endif
+#ifndef GL_SHADING_LANGUAGE_VERSION
+#define GL_SHADING_LANGUAGE_VERSION 0x8B8C
+#endif
+#ifndef GL_TEXTURE2
+#define GL_TEXTURE2 0x84C2
+#endif
+static GLuint (APIENTRY *pbr_glCreateShader)(GLenum)=nullptr;
+static void (APIENTRY *pbr_glShaderSource)(GLuint,GLsizei,const char* const*,const GLint*)=nullptr;
+static void (APIENTRY *pbr_glCompileShader)(GLuint)=nullptr;
+static void (APIENTRY *pbr_glGetShaderiv)(GLuint,GLenum,GLint*)=nullptr;
+static void (APIENTRY *pbr_glGetShaderInfoLog)(GLuint,GLsizei,GLsizei*,char*)=nullptr;
+static void (APIENTRY *pbr_glDeleteShader)(GLuint)=nullptr;
+static GLuint (APIENTRY *pbr_glCreateProgram)()=nullptr;
+static void (APIENTRY *pbr_glAttachShader)(GLuint,GLuint)=nullptr;
+static void (APIENTRY *pbr_glLinkProgram)(GLuint)=nullptr;
+static void (APIENTRY *pbr_glGetProgramiv)(GLuint,GLenum,GLint*)=nullptr;
+static void (APIENTRY *pbr_glGetProgramInfoLog)(GLuint,GLsizei,GLsizei*,char*)=nullptr;
+static void (APIENTRY *pbr_glDeleteProgram)(GLuint)=nullptr;
+static GLint (APIENTRY *pbr_glGetUniformLocation)(GLuint,const char*)=nullptr;
+static void (APIENTRY *pbr_glUseProgram)(GLuint)=nullptr;
+static void (APIENTRY *pbr_glUniform1i)(GLint,GLint)=nullptr;
+static void (APIENTRY *pbr_glUniform1iv)(GLint,GLsizei,const GLint*)=nullptr;
+static void (APIENTRY *pbr_glActiveTexture)(GLenum)=nullptr;
+bool loadPbrFunctions(){
+    pbr_glCreateShader=loadGlProc<decltype(pbr_glCreateShader)>("glCreateShader");
+    pbr_glShaderSource=loadGlProc<decltype(pbr_glShaderSource)>("glShaderSource");
+    pbr_glCompileShader=loadGlProc<decltype(pbr_glCompileShader)>("glCompileShader");
+    pbr_glGetShaderiv=loadGlProc<decltype(pbr_glGetShaderiv)>("glGetShaderiv");
+    pbr_glGetShaderInfoLog=loadGlProc<decltype(pbr_glGetShaderInfoLog)>("glGetShaderInfoLog");
+    pbr_glDeleteShader=loadGlProc<decltype(pbr_glDeleteShader)>("glDeleteShader");
+    pbr_glCreateProgram=loadGlProc<decltype(pbr_glCreateProgram)>("glCreateProgram");
+    pbr_glAttachShader=loadGlProc<decltype(pbr_glAttachShader)>("glAttachShader");
+    pbr_glLinkProgram=loadGlProc<decltype(pbr_glLinkProgram)>("glLinkProgram");
+    pbr_glGetProgramiv=loadGlProc<decltype(pbr_glGetProgramiv)>("glGetProgramiv");
+    pbr_glGetProgramInfoLog=loadGlProc<decltype(pbr_glGetProgramInfoLog)>("glGetProgramInfoLog");
+    pbr_glDeleteProgram=loadGlProc<decltype(pbr_glDeleteProgram)>("glDeleteProgram");
+    pbr_glGetUniformLocation=loadGlProc<decltype(pbr_glGetUniformLocation)>("glGetUniformLocation");
+    pbr_glUseProgram=loadGlProc<decltype(pbr_glUseProgram)>("glUseProgram");
+    pbr_glUniform1i=loadGlProc<decltype(pbr_glUniform1i)>("glUniform1i");
+    pbr_glUniform1iv=loadGlProc<decltype(pbr_glUniform1iv)>("glUniform1iv");
+    pbr_glActiveTexture=loadGlProc<decltype(pbr_glActiveTexture)>("glActiveTexture");
+    return pbr_glCreateShader && pbr_glShaderSource && pbr_glCompileShader && pbr_glGetShaderiv && pbr_glGetShaderInfoLog && pbr_glDeleteShader && pbr_glCreateProgram && pbr_glAttachShader && pbr_glLinkProgram && pbr_glGetProgramiv && pbr_glGetProgramInfoLog && pbr_glDeleteProgram && pbr_glGetUniformLocation && pbr_glUseProgram && pbr_glUniform1i && pbr_glUniform1iv && pbr_glActiveTexture;
+}
+#define glCreateShader pbr_glCreateShader
+#define glShaderSource pbr_glShaderSource
+#define glCompileShader pbr_glCompileShader
+#define glGetShaderiv pbr_glGetShaderiv
+#define glGetShaderInfoLog pbr_glGetShaderInfoLog
+#define glDeleteShader pbr_glDeleteShader
+#define glCreateProgram pbr_glCreateProgram
+#define glAttachShader pbr_glAttachShader
+#define glLinkProgram pbr_glLinkProgram
+#define glGetProgramiv pbr_glGetProgramiv
+#define glGetProgramInfoLog pbr_glGetProgramInfoLog
+#define glDeleteProgram pbr_glDeleteProgram
+#define glGetUniformLocation pbr_glGetUniformLocation
+#define glUseProgram pbr_glUseProgram
+#define glUniform1i pbr_glUniform1i
+#define glUniform1iv pbr_glUniform1iv
+#define glActiveTexture pbr_glActiveTexture
+#endif
 GLuint compilePbrStage(GLenum type,const char* source){
     GLuint shader=glCreateShader(type);
     glShaderSource(shader,1,&source,nullptr);
@@ -279,6 +358,12 @@ GLuint compilePbrStage(GLenum type,const char* source){
 bool initializePbr(){
     if(pbr.attempted)return pbr.program!=0;
     pbr.attempted=true;
+#ifdef _WIN32
+    if(!loadPbrFunctions()){
+        std::fprintf(stderr,"PBR OpenGL function resolution failed\n");
+        return false;
+    }
+#endif
 
     GLint units=0;
     glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS,&units);
@@ -346,14 +431,13 @@ bool beginPbr(GLuint texture){
         }
     }
     if(!normal||!orm)return false;
+    if(!initializePbr())return false;
 
     // Do not replace projective shadow or inherited-image passes.
     glActiveTexture(GL_TEXTURE1);
     const bool occupied=glIsEnabled(GL_TEXTURE_2D);
     glActiveTexture(GL_TEXTURE0);
     if(occupied)return false;
-
-    if(!initializePbr())return false;
 
     glPushAttrib(GL_TEXTURE_BIT|GL_ENABLE_BIT);
     glActiveTexture(GL_TEXTURE1);
@@ -388,6 +472,25 @@ void endPbr(bool active){
     glPopAttrib();
     glActiveTexture(GL_TEXTURE0);
 }
+#ifdef _WIN32
+#undef glCreateShader
+#undef glShaderSource
+#undef glCompileShader
+#undef glGetShaderiv
+#undef glGetShaderInfoLog
+#undef glDeleteShader
+#undef glCreateProgram
+#undef glAttachShader
+#undef glLinkProgram
+#undef glGetProgramiv
+#undef glGetProgramInfoLog
+#undef glDeleteProgram
+#undef glGetUniformLocation
+#undef glUseProgram
+#undef glUniform1i
+#undef glUniform1iv
+#undef glActiveTexture
+#endif
 #else
 bool beginPbr(GLuint){return false;}
 void endPbr(bool){}
@@ -766,7 +869,7 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
     // The GLSL implementation below is currently compiled only on macOS.
     // Other platforms must use the prepared compatibility material, including
     // its baked AO and mip chain, rather than uploading unused PBR maps.
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     const bool usePbr=!std::getenv("DB_DISABLE_PBR") && materialPreview.empty();
 #else
     const bool usePbr=false;
@@ -803,6 +906,10 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
             name,overridden?1:0,path.string().c_str());
         return path;
     };
+    if(!loadPhotoMaterial(materialRoot/"magma-baked.rgb",magmaTexture)){
+        std::fprintf(stderr,"MAGMA_TEXTURE_FAILED\n");
+        return false;
+    }
     const bool plasterLoaded=loadPhotoMaterial(preparedPath("plaster-baked.rgb"),plasterTexture_);
     StaticModelData soulGlass;
     soulGlassModelList_=soulGlass.load((root/"soul-glass.dbmesh").string())?compileStaticModel(soulGlass,false,true):0;
@@ -2083,6 +2190,9 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
             target.attackVariant != sampled.attackVariant ||
             target.hitFlash > sampled.hitFlash + 0.001f;
         if (resample) {
+        const auto started = enemyPoseTrace_
+            ? std::chrono::steady_clock::now()
+            : std::chrono::steady_clock::time_point{};
 
         const Vec3 leftFoot=body.leftFootTarget(),rightFoot=body.rightFootTarget();
         HumanModelFootTargets footTargets{};
@@ -2101,10 +2211,17 @@ void DesktopRenderer::drawHumanModel(const TargetState& target,float time,room_e
         for(int i=0;i<6;++i)expression.armAngles[i]=body.armAngle(i);
         humanModel_.skin(target.humanAnimationTime,target.attackTimer,
             target.attackVariant,vertices,expression,footTargets);
+        if (enemyPoseTrace_) {
+            ++enemyPoseObservation_.evaluations;
+            enemyPoseObservation_.vertices += vertices.size()/3;
+            enemyPoseObservation_.skinMilliseconds +=
+                std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now()-started).count();
         }
         sampled = {target.soul.id, enemyPoseBucket_,
             target.humanAnimationTime, target.attackTimer,
             target.hitFlash, target.attackVariant};
+        }
         humanVerticesReady_[slot] = true;
     }
     if (vertices.empty()) return;
@@ -2788,6 +2905,63 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
         [&](std::size_t,Vec3 center,Vec3 size){drawTexturedBox(sandTexture_,center,size,0,0,0,festiveMutation?VisualColor{0.80f,0.88f,0.92f}:VisualColor{0.91f,0.84f,0.68f},2.8f,std::fmod(state.roomIndex*0.173f,1.0f));},frameGroundFootprint_);
     if (sterile) field_island::forEachGroundOverlay({0,0.006f,z0},{ROOM_WIDTH-0.55f,0.016f,ROOM_DEPTH-0.55f},z0,island,
         [&](std::size_t,Vec3 center,Vec3 size){drawTexturedBox(sterileTileTexture_,center,size,0,0,0,{0.76f,0.79f,0.78f},1.34f,std::fmod(state.roomIndex*0.113f,1.0f));},frameGroundFootprint_);
+
+    if(island && !shadowGeometryPass_){
+        glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT |
+                     GL_TEXTURE_BIT | GL_COLOR_BUFFER_BIT);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D,magmaTexture);
+        glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);
+
+        for(int i=0;i<lava::count(state.roomIndex);++i){
+            const auto p=lava::patch(state.roomSeed,state.roomIndex,i);
+            const float r=lava::radius(p);
+            constexpr int segments=8;
+
+            const auto ring=[&](float expansion,float y){
+                for(int corner=0;corner<4;++corner){
+                    const float cx=p.x+(corner==0||corner==3?1:-1)
+                        *(p.width*.5f-r);
+                    const float cz=p.z+(corner<2?1:-1)
+                        *(p.depth*.5f-r);
+                    for(int j=0;j<=segments;++j){
+                        const float a=(corner+float(j)/segments)*PI*.5f;
+                        const float x=cx+std::cos(a)*(r+expansion);
+                        const float z=cz+std::sin(a)*(r+expansion);
+                        glTexCoord2f(x*.55f,z*.55f);
+                        glVertex3f(x,y,z+z0);
+                    }
+                }
+            };
+
+            glColor3f(.32f,.22f,.18f);
+            glBegin(GL_TRIANGLE_FAN);
+            glTexCoord2f(p.x*.55f,p.z*.55f);
+            glVertex3f(p.x,.024f,p.z+z0);
+            ring(.14f,.024f);
+            glTexCoord2f((p.x+p.width*.5f+.14f)*.55f,
+                         (p.z+p.depth*.5f-r)*.55f);
+            glVertex3f(p.x+p.width*.5f+.14f,.024f,
+                       p.z+p.depth*.5f-r+z0);
+            glEnd();
+
+            const float glow=.92f+.08f*std::sin(state.time*1.4f+i);
+            glColor3f(glow,glow,glow);
+            glBegin(GL_TRIANGLE_FAN);
+            glTexCoord2f(p.x*.55f,p.z*.55f);
+            glVertex3f(p.x,.027f,p.z+z0);
+            ring(0.0f,.027f);
+            glTexCoord2f((p.x+p.width*.5f+0.0f)*.55f,
+                         (p.z+p.depth*.5f-r)*.55f);
+            glVertex3f(p.x+p.width*.5f+0.0f,.027f,
+                       p.z+p.depth*.5f-r+z0);
+            glEnd();
+        }
+        glPopAttrib();
+    }
+
 
     // Experimental retained static fixture visibility.
     if(sterile && !shadowGeometryPass_ &&
@@ -3608,7 +3782,19 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         state.camera.firstPerson || !state.player.alive || state.player.downed || state.dead ||
         state.upgradeMenu.active || state.phoneDisplay.presentationBlend > settledPhoneMenuBlend || (codec && codec->open);
     preparePhonePose(state, bypassPhonePose);
+    if(!bypassPhonePose && state.player.grounded &&
+       !state.player.inSecretRoom && usesFieldIsland(state) &&
+       state.player.pos.y-PHONE_BODY_HEIGHT*0.5f<=0.12f){
+        const float z=state.player.pos.z-ROOM_DEPTH*std::floor(
+            (state.player.pos.z+ROOM_DEPTH*0.5f)/ROOM_DEPTH);
+        const float sink=PHONE_BODY_HEIGHT*0.40f*
+            lava::immersion(state.roomSeed,state.roomIndex,
+                            state.player.pos.x,z);
+        framePhone_.position.y-=sink;
+        framePhone_.screenCenter.y-=sink;
+    }
     humanVerticesReady_.fill(false);
+    if (enemyPoseTrace_) enemyPoseObservation_ = {};
     if (enemyPoseHz_ > 0) {
         const std::array<int, 2> room{state.roomSeed, state.roomIndex};
         const auto bucket = static_cast<std::int64_t>(std::floor(static_cast<double>(state.time) * enemyPoseHz_ + 0.0001));
@@ -3621,7 +3807,16 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
         enemyPoseBucket_ = bucket;
     }
 
-    const auto plan=room_environment::roomPlan(state.roomSeed,state.roomIndex);
+    const std::array<int, 3> roomKey{state.roomSeed, state.roomIndex, state.slopeLab};
+    if (roomPlanKey_ != roomKey) {
+        roomPlan_ = room_environment::roomPlan(state.roomSeed, state.roomIndex);
+        frameGroundFootprint_ = room_environment::roomGroundFootprint(roomPlan_, state.roomSeed, state.roomIndex);
+        frameRoomGeometry_ = state.slopeLab
+            ? room_environment::RoomGeometryCapacityPlan{}
+            : room_environment::acceptedRoomGeometry(roomPlan_, state.roomSeed, state.roomIndex, ROOM_COLLIDER_COUNT);
+        roomPlanKey_ = roomKey;
+    }
+    const auto& plan = roomPlan_;
     updateCoastalWater(state,plan);
     ++fpsFrames;const auto now=std::chrono::steady_clock::now();const float elapsed=std::chrono::duration<float>(now-fpsWindowStart).count();if(elapsed>=0.5f){displayedFps=fpsFrames/elapsed;fpsFrames=0;fpsWindowStart=now;}
     const auto atmosphere=resolvedAtmosphere(state);
@@ -3803,7 +3998,7 @@ void DesktopRenderer::draw(const GameState& state,const DeveloperCodecState* cod
 
     const bool framedIsland=usesFieldIsland(state)&&!state.player.inSecretRoom&&
         (plan.setting==room_environment::RoomSetting::Field||plan.setting==room_environment::RoomSetting::Coastal);
-    DoorwayView doorwayView(renderEye,state.topology.currentTileIndex,framedIsland);
+    DoorwayView doorwayView(renderEye,state.topology.currentTileIndex,false);
     for(int offset=-ROOM_VISUAL_HORIZON;offset<=ROOM_VISUAL_HORIZON;++offset){
         doorwayView.select(offset);
         drawRoomTile(state,plan,state.topology.currentTileIndex+offset,lightingResponse);

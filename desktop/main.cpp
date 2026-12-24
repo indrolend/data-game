@@ -1161,7 +1161,7 @@ void dispatchKey(GLFWwindow* window, int key, int action, double menuTime) {
     if(key==GLFW_KEY_F12&&action==GLFW_PRESS){host->liveCaptureRequested=true;return;}
     if(action==GLFW_PRESS&&host->playtestPolicy.automation)host->automationCaptureDelayFrames=8;
 #if DB_ENABLE_DEVELOPER_CONSOLE
-    if(key==GLFW_KEY_GRAVE_ACCENT&&action==GLFW_PRESS){setDeveloperCodecOpen(window,*host,!host->codec.open);return;}
+    if((key==GLFW_KEY_GRAVE_ACCENT||key==GLFW_KEY_F10||(key==GLFW_KEY_K&&((glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS||glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS))))&&action==GLFW_PRESS){setDeveloperCodecOpen(window,*host,!host->codec.open);return;}
 #endif
 
 if(host->codec.open){
@@ -3082,6 +3082,8 @@ int main(int argc, char** argv) {
     glfwSetFramebufferSizeCallback(window, framebufferCallback);
 
     if(!host.renderer.setAssetRoot(assetRoot/"models",materialPreview?std::filesystem::path(materialPreview):std::filesystem::path{})) return 1;
+    host.renderer.setEnemyPoseSampling(enemyPoseHz,enemyPoseTrace);
+    host.renderer.setPhonePoseSampling(phonePoseHz,paperPhone);
     glfwSetWindowTitle(window,"Data");
     // Let the platform compositor pace presentation while gameplay remains fixed
     // at 60 Hz. The renderer interpolates camera state between simulation ticks.

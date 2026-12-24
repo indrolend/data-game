@@ -142,13 +142,66 @@ int main(){
         const int propCount=environmentPropCount(a);assert(propCount>=0&&propCount<=6);
         if(a.setting==RoomSetting::City&&a.form==RoomForm::Corridor)assert(propCount==0);
         const bool propsValid=environmentPropsValid(a,seed,room);
-        int solidProps=0;for(int i=0;i<propCount;++i)solidProps+=environmentPropSolid(environmentProp(a,seed,room,i))?1:0;
-        const auto geometry=roomGeometryCapacityPlan(a,seed,room,15),sameGeometry=roomGeometryCapacityPlan(a,seed,room,15);
-        assert(geometry.totalColliderCount<=15&&geometry.totalColliderCount==sameGeometry.totalColliderCount&&geometry.traversalIncluded==sameGeometry.traversalIncluded&&geometry.propIncluded==sameGeometry.propIncluded);
-        assert(geometry.requiredGeometryComplete&&geometry.authoredColliderCount==a.obstacleCount);
-        if(propsValid&&a.setting==RoomSetting::City&&a.form==RoomForm::Courtyard){
-            assert(geometry.identityColliderCount==solidProps);
-            if(a.obstacleCount+solidProps+physicalTraversalSurfaceCount(a)>15){sawCapacityPressure=true;assert(geometry.optionalTraversalColliderCount==0);}
+        for(const int capacity : {15,25}){
+            const auto geometry=roomGeometryCapacityPlan(a,seed,room,capacity);
+            const auto sameGeometry=roomGeometryCapacityPlan(a,seed,room,capacity);
+            assert(geometry.totalColliderCount<=capacity);
+            assert(geometry.totalColliderCount==sameGeometry.totalColliderCount);
+            assert(geometry.traversalIncluded==sameGeometry.traversalIncluded);
+            assert(geometry.propIncluded==sameGeometry.propIncluded);
+            assert(geometry.requiredGeometryComplete);
+            assert(geometry.authoredColliderCount==a.obstacleCount);
+
+            int identity=0,decorative=0,traversal=0;
+            int identityRemaining=capacity-a.obstacleCount;
+            const auto footprint=roomGroundFootprint(a,seed,room);
+
+            if(propsValid){
+                for(auto role : {EnvironmentRole::Landmark,EnvironmentRole::Mass}){
+                    for(int i=0;i<propCount;++i){
+                        const auto prop=environmentProp(a,seed,room,i);
+                        if(!environmentPropSolid(prop)||prop.role!=role||
+                           !solidPropHasGround(a,prop,footprint))continue;
+                        const int cost=environmentPropColliderCount(a.setting,prop);
+                        const bool fits=cost<=identityRemaining;
+                        assert(geometry.propIncluded[i]==fits);
+                        if(fits)identityRemaining-=cost;
+                    }
+                }
+            }
+
+            for(int i=0;i<propCount;++i){
+                if(!geometry.propIncluded[i])continue;
+                const auto prop=environmentProp(a,seed,room,i);
+                if(!environmentPropSolid(prop))continue;
+                const int cost=environmentPropColliderCount(a.setting,prop);
+                if(prop.role==EnvironmentRole::Detail)decorative+=cost;
+                else identity+=cost;
+            }
+            for(int i=0;i<a.traversal.surfaceCount;++i)
+                if(geometry.traversalIncluded[i])++traversal;
+
+            assert(geometry.identityColliderCount==identity);
+            assert(geometry.decorativeColliderCount==decorative);
+            assert(geometry.optionalTraversalColliderCount==traversal);
+            assert(geometry.totalColliderCount==
+                   a.obstacleCount+identity+decorative+traversal);
+
+            if(capacity==15&&propsValid&&a.setting==RoomSetting::City&&
+               a.form==RoomForm::Courtyard){
+                int requestedIdentity=0;
+                for(int i=0;i<propCount;++i){
+                    const auto prop=environmentProp(a,seed,room,i);
+                    if(environmentPropSolid(prop)&&
+                       (prop.role==EnvironmentRole::Landmark||
+                        prop.role==EnvironmentRole::Mass)&&
+                       solidPropHasGround(a,prop,footprint))
+                        requestedIdentity+=environmentPropColliderCount(a.setting,prop);
+                }
+                sawCapacityPressure |=
+                    a.obstacleCount+requestedIdentity+
+                    physicalTraversalSurfaceCount(a)>capacity;
+            }
         }
         int landmarks=0;
         for(int i=0;i<propCount;++i){const auto propA=environmentProp(a,seed,room,i),propB=environmentProp(a,seed,room,i);assert(propA.primitive==propB.primitive&&propA.role==propB.role&&propA.center.x==propB.center.x&&propA.size.y==propB.size.y);assert(settingAllowsPrimitive(a.setting,propA.primitive));assert(std::abs(propA.center.x)>7.0f);if(a.setting==RoomSetting::Field)assert(propA.primitive!=EnvironmentPrimitive::MarkerPillar&&std::abs(propA.center.x)>8.4f);if(propA.primitive==EnvironmentPrimitive::Rock){assert(a.setting==RoomSetting::Field||a.setting==RoomSetting::Coastal);assert(propA.role==EnvironmentRole::Mass||propA.role==EnvironmentRole::Landmark);sawFieldRock|=a.setting==RoomSetting::Field;sawCoastalRock|=a.setting==RoomSetting::Coastal;}landmarks+=propA.role==EnvironmentRole::Landmark?1:0;}
@@ -158,7 +211,12 @@ int main(){
     assert(sawCompactCourtyard&&sawStandardCourtyard&&sawLargeCourtyard);
     assert(sawPlayground&&sawFunnel&&sawOrbit&&sawVertical);
     assert(sawPhysicalPlayground&&sawPhysicalFunnel&&sawShallowElevation);
-    assert(sawFieldTree&&sawFieldHouse&&sawFieldRuins&&sawFieldRock&&sawCoastalRock&&sawCapacityPressure);
+    assert(sawFieldTree);
+    assert(sawFieldHouse);
+    assert(sawFieldRuins);
+    assert(sawFieldRock);
+    assert(sawCoastalRock);
+    assert(sawCapacityPressure);
     assert(roomScaleEncounterCandidateBias(RoomScale::Compact,{5.5f,0,0})>roomScaleEncounterCandidateBias(RoomScale::Compact,{10.5f,0,0}));
     assert(roomScaleEncounterCandidateBias(RoomScale::Large,{10.5f,0,0})>roomScaleEncounterCandidateBias(RoomScale::Large,{5.5f,0,0}));
     assert(roomScaleEncounterCandidateBias(RoomScale::Standard,{5.5f,0,0})==0.0f);

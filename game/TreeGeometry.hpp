@@ -75,6 +75,9 @@ inline std::array<Part,CrownPartCount> crownParts(const room_environment::Enviro
     return result;
 }
 
-inline float climbTopY(const room_environment::EnvironmentPropSpec& prop){return prop.center.y+prop.size.y*1.18f;}
+inline float climbTopY(const room_environment::EnvironmentPropSpec& prop){
+    const auto trunk=room_environment::environmentPropCollider(prop);
+    return trunk.center.y+trunk.size.y*.5f;
+}
 
 } // namespace tree_geometry

@@ -1,3 +1,4 @@
+#include "LavaFloor.hpp"
 #include <cstdlib>
 #include "Game.hpp"
 #include "SoulEconomy.hpp"
@@ -1058,7 +1059,8 @@ void Game::spawnShellShatter(const TargetState& target) {
 void Game::updateParticles(float dt) {
     for(auto& particle:state_.particles) {
         if(particle.life<=0.0f) continue;
-        const bool reclaimed=particle.material==ParticleMaterial::Environment;
+        const bool reclaimed=particle.material==ParticleMaterial::Environment ||
+            particle.material==ParticleMaterial::Magma;
         const bool residue=particle.material==ParticleMaterial::SignalResidue;
         particle.vel.y-=(reclaimed?10.5f:8.0f)*dt;
         particle.pos+=particle.vel*dt;
@@ -1266,6 +1268,12 @@ void Game::updateBattery(float dt) {
         const float wetness=coastal_water::immersion(state_.player.pos.x,wrapZ(state_.player.pos.z),state_.player.pos.y-PHONE_SOLID_HALF_Y-(isFieldIslandActive()?world::GroundSurfaceY:0.0f),state_.time);
         waterDrain=coastal_water::BatteryDrainPerSecond*wetness;
     }
+    if(state_.player.grounded && !state_.player.inSecretRoom &&
+       isFieldIslandActive() &&
+       state_.player.pos.y-PHONE_SOLID_HALF_Y<=0.12f)
+        waterDrain+=25.0f*lava::immersion(
+            state_.roomSeed,state_.roomIndex,
+            state_.player.pos.x,wrapZ(state_.player.pos.z));
     if(demand.active||waterDrain>0.0f)state_.progression.run.batteryRegenLock=std::max(state_.progression.run.batteryRegenLock,PASSIVE_RECHARGE_DELAY);
     if (demand.drainPerSecond+waterDrain > 0.0f) spendBattery((demand.drainPerSecond+waterDrain) * dt);
     else if(state_.progression.run.batteryRegenLock<=0.0f) {
@@ -1395,7 +1403,7 @@ void Game::buildRoomColliders() {
             }
             continue;
         }
-        if(plan.setting==room_environment::RoomSetting::Field&&prop.primitive==room_environment::EnvironmentPrimitive::House){
+        if(prop.primitive==room_environment::EnvironmentPrimitive::House){
             for(const auto& part:house_geometry::parts(prop)){
                 if(!part.physical)continue;
                 const auto spec=house_geometry::collider(part);RoomCollider& c=state_.roomColliders[state_.roomColliderCount++];
@@ -2702,22 +2710,38 @@ void Game::updatePlayer(float dt) {
     }else if(isFieldIslandActive()&&p.pos.y<field_island::AbyssRecoveryY)
         recoverPlayerFromAbyss();
     const bool activeSkid=p.grounded&&lunge.landingRecovery>0.0f&&horizontalLength(p.vel)>SKID_MIN_HORIZONTAL_SPEED;
-    if(activeSkid&&(state_.frame%3)==0){
-        const Vec3 travel=p.vel*(1.0f/std::max(0.001f,horizontalLength(p.vel)));
+    const float magmaDepth=p.grounded && !p.inSecretRoom &&
+        isFieldIslandActive() &&
+        p.pos.y-PHONE_SOLID_HALF_Y<=0.12f
+        ? lava::immersion(state_.roomSeed,state_.roomIndex,
+                          p.pos.x,wrapZ(p.pos.z)):0.0f;
+    if((activeSkid||magmaDepth>0.0f)&&(state_.frame%3)==0){
+        const Vec3 travel=Vec3{p.vel.x,0.0f,p.vel.z}*
+            (1.0f/std::max(0.001f,horizontalLength(p.vel)));
         const Vec3 right{travel.z,0.0f,-travel.x};
         for(float side:{-1.0f,1.0f}){
             ParticleState& scrape=state_.particles[state_.nextParticle];
             state_.nextParticle=(state_.nextParticle+1)%PARTICLE_COUNT;
             scrape=ParticleState{};
-            scrape.material=ParticleMaterial::Environment;
+            scrape.material=magmaDepth>0.0f?
+                ParticleMaterial::Magma:ParticleMaterial::Environment;
             scrape.pos=p.pos-travel*0.24f+right*(side*0.15f)+Vec3{0,0.025f,0};
             scrape.vel=travel*(-1.25f-0.18f*side)+right*(0.24f*side)+Vec3{0,0.52f,0};
             scrape.life=scrape.maxLife=0.32f;
             scrape.size=0.055f;
+            if(magmaDepth>0.0f){
+                scrape.pos.y=0.045f;
+                scrape.vel.y=1.6f+0.5f*std::sin(state_.time*17.0f+side);
+                scrape.life=scrape.maxLife=0.48f;
+                scrape.size=0.085f;
+            }
         }
     }
     const float friction = p.grounded ? (activeSkid?SKID_FRICTION:GROUND_FRICTION) : AIR_FRICTION;
     p.vel *= std::pow(friction, dt * 60.0f);
+    const float viscosity=std::exp(-12.0f*magmaDepth*dt);
+    p.vel.x*=viscosity;
+    p.vel.z*=viscosity;
     if(!p.ledgeHanging){p.targetYaw = state_.camera.yaw;p.yaw = state_.camera.yaw;}
     updatePhoneGait(dt, running);
     updatePhoneActionPose(dt, running, forwardAxis, strafeAxis);
