@@ -1,4 +1,5 @@
 #include "CityStreetGrammar.hpp"
+#include "CitySurfaceTexture.hpp"
 #include "CityFacadeGrammar.hpp"
 
 #include <cassert>
@@ -12,6 +13,11 @@ int main(){
     assert(std::abs(low.sidewalkWidth-pretty.sidewalkWidth)<0.0001f);
     assert(std::abs(low.intersectionCenter-pretty.intersectionCenter)<0.0001f);
     assert(low.lampPairs<pretty.lampPairs&&low.skylineBands<pretty.skylineBands);
+    const auto baked=city_surface_texture::streetPixels(low,12345u,30.f,42.f);
+    assert(baked.size()==city_surface_texture::StreetSize*city_surface_texture::StreetSize*3);
+    assert(baked==city_surface_texture::streetPixels(pretty,12345u,30.f,42.f));
+    const auto another=city_street::plan(room_environment::RoomForm::Canyon,54321u,0);
+    assert(baked!=city_surface_texture::streetPixels(another,54321u,30.f,42.f));
     const auto a=city_street::skylineBlock(pretty,12345u,0,-1,2);
     const auto b=city_street::skylineBlock(pretty,12345u,0,-1,2);
     assert(a.x==b.x&&a.z==b.z&&a.height==b.height);

@@ -116,7 +116,8 @@ private:
     mutable unsigned int soulGlassTexture_ = 0;
     mutable unsigned int plasterTexture_ = 0;
     unsigned int soulGlassModelList_ = 0;
-    mutable unsigned int citySurfaceTexture_ = 0;
+    struct CityStreetTexture { unsigned int texture=0; int seed=0,room=0,tile=0,form=-1; };
+    mutable std::array<CityStreetTexture,8> cityStreetTextures_{};
     mutable unsigned int barkTexture_ = 0;
     mutable unsigned int stoneTexture_ = 0;
     mutable unsigned int metalTexture_ = 0;
@@ -172,7 +173,7 @@ private:
     void drawShadowDepthMap() const;
     void updateCoastalWater(const GameState& state, const room_environment::RoomEnvironmentPlan& plan) const;
     void drawFieldGrass(float halfWidth, float minZ, float maxZ, float y, bool worldAligned = false) const;
-    void drawCityGround(int tileIndex, bool finite) const;
+    void drawCityGround(const GameState& state,int tileIndex,room_environment::RoomForm form,bool finite) const;
     static void drawTexturedBox(unsigned int texture,const Vec3& position,const Vec3& scale,float pitch,float yaw,float roll,const VisualColor& tint,float textureWorldScale,float texturePhase=0.0f);
     void drawBirdFlocks(const GameState& state, int tileIndex, room_environment::RoomSetting setting) const;
     void drawFoliageCards(const Vec3& center,const Vec3& size,float yaw,const VisualColor& tint,unsigned int seed) const;
