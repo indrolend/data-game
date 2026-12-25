@@ -116,6 +116,7 @@ struct ExperimentalPbr {
 };
 ExperimentalPbr pbr;
 GLuint magmaTexture=0;
+GLuint cityFacadeBakedTexture=0;
 
 const char* pbrVertex=R"GLSL(
 #version 120
@@ -909,6 +910,14 @@ bool DesktopRenderer::setAssetRoot(const std::filesystem::path& root, const std:
     if(!loadPhotoMaterial(materialRoot/"magma-baked.rgb",magmaTexture)){
         std::fprintf(stderr,"MAGMA_TEXTURE_FAILED\n");
         return false;
+    }
+    if(std::getenv("DB_CITY_BAKED")){
+    if(!loadPhotoMaterial(materialRoot/"city-facade-baked.rgb",cityFacadeBakedTexture)){
+        std::fprintf(stderr,"CITY_FACADE_TEXTURE_FAILED\n");
+        return false;
+    }
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
     const bool plasterLoaded=loadPhotoMaterial(preparedPath("plaster-baked.rgb"),plasterTexture_);
     StaticModelData soulGlass;
@@ -3265,6 +3274,31 @@ void DesktopRenderer::drawRoomTile(const GameState& state, const room_environmen
                     const float openingW=facade.bayWidth*(entrance?0.58f:facade.windowWidthRatio);
                     const float openingH=entrance?facade.storyHeight*0.70f:facade.storyHeight*facade.windowHeightRatio;
                     const float openingY=entrance?c.bottomY+openingH*0.5f+facade.baseHeight*0.18f:y+facade.storyHeight*0.04f;
+                    static const bool bakedFacade=std::getenv("DB_CITY_BAKED")!=nullptr;
+                    if(bakedFacade&&!entrance&&!shadowGeometryPass_){
+                        const float x=faceX+inward*0.085f;
+                        const float bottom=c.bottomY+story*facade.storyHeight;
+                        const float top=bottom+facade.storyHeight;
+                        const float left=z+inward*facade.bayWidth*0.5f;
+                        const float right=z-inward*facade.bayWidth*0.5f;
+
+                        glPushAttrib(GL_ENABLE_BIT|GL_CURRENT_BIT|GL_TEXTURE_BIT|GL_LIGHTING_BIT);
+
+                        glDisable(GL_CULL_FACE);
+                        glEnable(GL_TEXTURE_2D);
+                        glBindTexture(GL_TEXTURE_2D,cityFacadeBakedTexture);
+                        glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);
+                        glColor3f(1,1,1);
+                        glBegin(GL_QUADS);
+                        glNormal3f(inward,0,0);
+                        glTexCoord2f(0,0);glVertex3f(x,bottom,left);
+                        glTexCoord2f(1,0);glVertex3f(x,bottom,right);
+                        glTexCoord2f(1,1);glVertex3f(x,top,right);
+                        glTexCoord2f(0,1);glVertex3f(x,top,left);
+                        glEnd();
+                        glPopAttrib();
+                        continue;
+                    }
                     drawBox({faceX+inward*facade.recessDepth,openingY,z},{0.034f,openingH,openingW},0,0,0,glass.r,glass.g,glass.b);
                     if(authoredStory){
                         // Retain the complete authored plaster wall course
